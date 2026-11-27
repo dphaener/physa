@@ -33,7 +33,7 @@ func (u *usageAgent) Usage(context.Context) (adapter.Usage, error) {
 // recoveredRows is what init's record holds of each capability's recovery.
 func recoveredRows(t *testing.T, env Env) map[string]string {
 	t.Helper()
-	st, err := env.Store(context.Background(), ".")
+	st, err := env.Store(context.Background(), env.Proc.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,6 +56,7 @@ func recoveredRows(t *testing.T, env Env) map[string]string {
 // --recover continues, and exits 1. A second --recover with a larger cap
 // recovers only the capability left.
 func TestCappedRecoverStopsThenContinues(t *testing.T) {
+	t.Parallel()
 	a := newRoutedAgent()
 	a.priced, a.recovers = true, 300_000 // each recovering session spends about $1.20
 	a.replies["delivery"] = recoverReply // checks clean, so no retry starts a second session
@@ -118,6 +119,7 @@ func TestCappedRecoverStopsThenContinues(t *testing.T) {
 // than any session's budget, starts no session, stores no walk, keeps the
 // stored areas, says no phase failed and gives physa init --walk to continue.
 func TestCappedWalkStopsCleanly(t *testing.T) {
+	t.Parallel()
 	env, a := walkEnv(t)
 	code, out, errOut := runInit(env, "--walk", "--cap", "1k")
 	if code != 1 || a.starts != 0 || out != "" {
@@ -135,7 +137,7 @@ func TestCappedWalkStopsCleanly(t *testing.T) {
 	if strings.Contains(errOut, "did not end whole") || strings.Contains(errOut, "not started:") {
 		t.Errorf("a line says the walk failed:\n%s", errOut)
 	}
-	st, err := env.Store(context.Background(), ".")
+	st, err := env.Store(context.Background(), env.Proc.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +155,7 @@ func TestCappedWalkStopsCleanly(t *testing.T) {
 // one above it reads usage before each session and runs, and that a run with
 // no --cap says nothing of a cap.
 func TestShareCapAtThePlanUsageStartsNoSession(t *testing.T) {
+	t.Parallel()
 	u := &usageAgent{fakeAgent: recoverAgent(100), percent: 60}
 	env := walkedEnv(t, u)
 	code, _, errOut := runInit(env, "--recover", "--cap", "60%")
@@ -185,15 +188,16 @@ func TestShareCapAtThePlanUsageStartsNoSession(t *testing.T) {
 // with an agent that cannot report its plan's usage refuses the run before
 // anything starts, says why and exits 2, with nothing gathered.
 func TestUsageCapWithoutUsageRefusesToStart(t *testing.T) {
-	newRepo(t)
+	t.Parallel()
+	dir := newRepo(t)
 	f := oneAgent()
-	env := testEnv(t, onePR(), f)
+	env := testEnv(t, dir, onePR(), f)
 	code, out, errOut := runInit(env, "--cap", "80%")
 	want := "physa init: --cap 80% needs the agent's plan usage, and fake cannot report its plan's usage: it has no way to read it\n"
 	if code != 2 || f.starts != 0 || out != "" || errOut != want {
 		t.Fatalf("code %d, %d sessions\nstdout %s\nstderr %q\nwant %q", code, f.starts, out, errOut, want)
 	}
-	st, err := env.Store(context.Background(), ".")
+	st, err := env.Store(context.Background(), env.Proc.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,10 +211,11 @@ func TestUsageCapWithoutUsageRefusesToStart(t *testing.T) {
 // line names the cap beside what a token is worth, that it shows its spend
 // in dollars, and that it ends with what init spent against the cap.
 func TestBareCappedRunNamesTheCapFirst(t *testing.T) {
-	remoteRepo(t)
+	t.Parallel()
+	dir, _ := remoteRepo(t)
 	a := newRoutedAgent()
 	a.priced = true
-	env := fullEnv(t, onePR(), a)
+	env := fullEnv(t, dir, onePR(), a)
 	code, out, errOut := runInit(env, "--cap", "$5")
 	if code != 0 || !strings.Contains(out, "## delivery: recovered") {
 		t.Fatalf("code %d\nstdout %s\nstderr %s", code, out, errOut)
@@ -224,17 +229,17 @@ func TestBareCappedRunNamesTheCapFirst(t *testing.T) {
 	}
 }
 
-// branches lists the physa/ branches of the repo in the working directory.
-func branches(t *testing.T) string {
+// branches lists the physa/ branches of the repo at dir.
+func branches(t *testing.T, dir string) string {
 	t.Helper()
-	return strings.TrimSpace(gitIn(t, ".", "branch", "--list", "physa/*"))
+	return strings.TrimSpace(gitIn(t, dir, "branch", "--list", "physa/*"))
 }
 
 // stored says which of the areas, the walk, the placements and the
 // consolidation init's record holds, and how many capabilities are recovered.
 func stored(t *testing.T, env Env) (areas, walked, placed, consolidated bool, recovered int) {
 	t.Helper()
-	st, err := env.Store(context.Background(), ".")
+	st, err := env.Store(context.Background(), env.Proc.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,11 +267,12 @@ func stored(t *testing.T, env Env) (areas, walked, placed, consolidated bool, re
 // init --walk first and each later phase after it, the write flags on the
 // --consolidate line alone and the gather's bound on none.
 func TestBareCappedRunStoppedInTheWalkNamesTheWalkFirst(t *testing.T) {
-	remoteRepo(t)
+	t.Parallel()
+	dir, _ := remoteRepo(t)
 	a := newRoutedAgent()
 	a.priced = true
 	a.spend["areas"] = 200_000 // the areas session spends about $0.80
-	env := fullEnv(t, onePR(), a)
+	env := fullEnv(t, dir, onePR(), a)
 	code, out, errOut := runInit(env, "--write", "--since", "2025-01-01", "--cap=$0.80")
 	t.Logf("sessions %v:\n%s", a.started, errOut)
 	if code != 1 || !slices.Equal(a.kinds(), []string{"discover", "areas"}) {
@@ -278,8 +284,8 @@ func TestBareCappedRunStoppedInTheWalkNamesTheWalkFirst(t *testing.T) {
 	if strings.Contains(errOut, "did not end whole") || strings.Contains(errOut, "this run spent") {
 		t.Errorf("the stop is said as a failure, or as a run that ended:\n%s", errOut)
 	}
-	if ar, wk, _, _, _ := stored(t, env); !ar || wk || branches(t) != "" || strings.Contains(out, "Wrote physa/init") {
-		t.Errorf("areas stored %v, walk stored %v, branches %q\nstdout %s", ar, wk, branches(t), out)
+	if ar, wk, _, _, _ := stored(t, env); !ar || wk || branches(t, dir) != "" || strings.Contains(out, "Wrote physa/init") {
+		t.Errorf("areas stored %v, walk stored %v, branches %q\nstdout %s", ar, wk, branches(t, dir), out)
 	}
 }
 
@@ -288,11 +294,12 @@ func TestBareCappedRunStoppedInTheWalkNamesTheWalkFirst(t *testing.T) {
 // --write was typed, and gives physa init --recover, with the words of the
 // line --recover takes, then --consolidate with the write flags, to continue.
 func TestBareCappedRunStoppedWhileRecoveringContinuesWithRecover(t *testing.T) {
-	remoteRepo(t)
+	t.Parallel()
+	dir, _ := remoteRepo(t)
 	a := newRoutedAgent()
 	a.priced = true
 	a.spend["walk"] = 250_000 // each walk session spends about $1
-	env := fullEnv(t, onePR(), a)
+	env := fullEnv(t, dir, onePR(), a)
 	code, out, errOut := runInit(env, "--write", "--since", "2025-01-01", "--cap=$2")
 	t.Logf("sessions %v:\n%s", a.started, errOut)
 	if code != 1 || !slices.Equal(a.kinds(), []string{"discover", "areas", "walk"}) {
@@ -301,8 +308,8 @@ func TestBareCappedRunStoppedWhileRecoveringContinuesWithRecover(t *testing.T) {
 	if !strings.HasSuffix(errOut, "To continue, run physa init --recover, then physa init --consolidate --write, with a larger --cap on each line that starts sessions, or none.\n") {
 		t.Errorf("stderr:\n%s", errOut)
 	}
-	if _, wk, pl, co, n := stored(t, env); !wk || !pl || co || n != 0 || branches(t) != "" || strings.Contains(out, "Wrote physa/init") || strings.Contains(errOut, "this run spent") {
-		t.Errorf("walk %v, placements %v, consolidation %v, %d recovered, branches %q\nstdout %s", wk, pl, co, n, branches(t), out)
+	if _, wk, pl, co, n := stored(t, env); !wk || !pl || co || n != 0 || branches(t, dir) != "" || strings.Contains(out, "Wrote physa/init") || strings.Contains(errOut, "this run spent") {
+		t.Errorf("walk %v, placements %v, consolidation %v, %d recovered, branches %q\nstdout %s", wk, pl, co, n, branches(t, dir), out)
 	}
 }
 
@@ -312,12 +319,13 @@ func TestBareCappedRunStoppedWhileRecoveringContinuesWithRecover(t *testing.T) {
 // --write was typed, and gives physa init --consolidate with the write flags
 // to continue.
 func TestBareCappedRunStoppedWhileConsolidatingContinuesWithConsolidate(t *testing.T) {
-	remoteRepo(t)
+	t.Parallel()
+	dir, _ := remoteRepo(t)
 	a := newRoutedAgent()
 	a.priced, a.recovers = true, 250_000 // each recovering session spends about $1
 	a.replies["delivery"] = recoverReply // checks clean, so no retry starts a session the cap would refuse
 	a.replies["search"] = searchTwoRules // two entries in an area, so consolidation starts a session
-	env := fullEnv(t, onePR(), a)
+	env := fullEnv(t, dir, onePR(), a)
 	code, out, errOut := runInit(env, "--write", "--since", "2025-01-01", "--cap=$2")
 	t.Logf("sessions %v:\n%s", a.started, errOut)
 	if code != 1 || slices.Contains(a.started, "consolidate") || !slices.Contains(a.started, "search") {
@@ -329,15 +337,16 @@ func TestBareCappedRunStoppedWhileConsolidatingContinuesWithConsolidate(t *testi
 	if strings.Contains(errOut, "nothing is stored") || strings.Contains(errOut, "could not run") || strings.Contains(errOut, "this run spent") {
 		t.Errorf("the stop is said as a failure, or as a run that ended:\n%s", errOut)
 	}
-	if _, _, _, co, n := stored(t, env); co || n != 2 || branches(t) != "" || strings.Contains(out, "Wrote physa/init") {
-		t.Errorf("consolidation %v, %d recovered, branches %q\nstdout %s", co, n, branches(t), out)
+	if _, _, _, co, n := stored(t, env); co || n != 2 || branches(t, dir) != "" || strings.Contains(out, "Wrote physa/init") {
+		t.Errorf("consolidation %v, %d recovered, branches %q\nstdout %s", co, n, branches(t, dir), out)
 	}
 }
 
 // TestBadCapIsBadUsage checks that a --cap init cannot read, or one with
 // --place, is bad usage that says why, before anything starts.
 func TestBadCapIsBadUsage(t *testing.T) {
-	newRepo(t)
+	t.Parallel()
+	dir := newRepo(t)
 	for args, want := range map[string]string{
 		"--gather --cap 120%":           `physa init: --cap "120%" must be above 0% and at most 100%: give an amount of money ($5 or 5usd), a share of the plan's usage (80%) or tokens (2m)`,
 		"--place --cap 5usd":            "physa init: --place starts no session, so it takes no --cap",
@@ -350,7 +359,7 @@ func TestBadCapIsBadUsage(t *testing.T) {
 		"--gather --cap 5usd --recover": "usage: physa init",
 	} {
 		f := oneAgent()
-		code, _, errOut := runInit(testEnv(t, onePR(), f), strings.Fields(args)...)
+		code, _, errOut := runInit(testEnv(t, dir, onePR(), f), strings.Fields(args)...)
 		if code != command.BadUsage || f.starts != 0 || !strings.Contains(errOut, want) {
 			t.Errorf("%s: code %d, %d sessions, stderr %q", args, code, f.starts, errOut)
 		}
@@ -361,6 +370,7 @@ func TestBadCapIsBadUsage(t *testing.T) {
 // session the cap refuses stores no gather, so the earlier one stays whole,
 // and gives physa init --gather to continue.
 func TestCappedGatherStoresNothing(t *testing.T) {
+	t.Parallel()
 	env := gatheredEnv(t, oneAgent())
 	before := storedGather(t, env).Run.At
 	code, _, errOut := runInit(env, "--gather", "--cap", "1k")

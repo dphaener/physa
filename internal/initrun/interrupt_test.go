@@ -148,8 +148,8 @@ func runInitCtx(ctx context.Context, env Env, args ...string) (int, string, stri
 // fourNames and their placements stored.
 func fourWalkedEnv(t *testing.T) Env {
 	t.Helper()
-	fourRepo(t)
-	env := testEnv(t, onePR(), newCutAgent("", nil))
+	dir := fourRepo(t)
+	env := testEnv(t, dir, onePR(), newCutAgent("", nil))
 	for _, phase := range []string{"--gather", "--areas", "--walk", "--place"} {
 		if code, _, errOut := runInit(env, phase); code != 0 {
 			t.Fatalf("%s: %d %q", phase, code, errOut)
@@ -166,6 +166,7 @@ func fourWalkedEnv(t *testing.T) Env {
 // session after the cancel, and says nothing of the cap when one is set. A
 // second --recover starts only the two left.
 func TestInterruptedRecoverKeepsWhatWasRecovered(t *testing.T) {
+	t.Parallel()
 	for _, extra := range [][]string{nil, {"--cap", "10m"}} {
 		t.Run(strings.Join(append([]string{"recover"}, extra...), " "), func(t *testing.T) {
 			env := fourWalkedEnv(t)
@@ -227,8 +228,9 @@ func TestInterruptedRecoverKeepsWhatWasRecovered(t *testing.T) {
 // cancelled while a session walks exits 130, says nothing of the walk was
 // stored and that physa init --walk continues, and stores no walk.
 func TestInterruptedWalkStoresNothing(t *testing.T) {
-	fourRepo(t)
-	env := testEnv(t, onePR(), newCutAgent("", nil))
+	t.Parallel()
+	dir := fourRepo(t)
+	env := testEnv(t, dir, onePR(), newCutAgent("", nil))
 	for _, phase := range []string{"--gather", "--areas"} {
 		if code, _, errOut := runInit(env, phase); code != 0 {
 			t.Fatalf("%s: %d %q", phase, code, errOut)
@@ -256,11 +258,12 @@ func TestInterruptedWalkStoresNothing(t *testing.T) {
 // words of the line --recover takes, then --consolidate, to continue, and
 // exits 130.
 func TestInterruptedBareRunWhileRecoveringContinuesWithRecover(t *testing.T) {
-	fourRepo(t)
+	t.Parallel()
+	dir := fourRepo(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	a := newCutAgent("recover", cancel)
-	env := testEnv(t, onePR(), a)
+	env := testEnv(t, dir, onePR(), a)
 	code, out, errOut := runInitCtx(ctx, env, "--since", "2025-01-01", "--json")
 	if code != 130 || len(a.after) != 0 {
 		t.Fatalf("code %d, sessions %v, after the cancel %v\nstdout %s\nstderr %s", code, a.started, a.after, out, errOut)
@@ -276,11 +279,12 @@ func TestInterruptedBareRunWhileRecoveringContinuesWithRecover(t *testing.T) {
 // --write was typed, and gives physa init --consolidate with the write flag
 // and the cap typed to continue.
 func TestInterruptedBareRunWhileConsolidatingContinuesWithConsolidate(t *testing.T) {
-	fourRepo(t)
+	t.Parallel()
+	dir := fourRepo(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	a := newCutAgent("consolidate", cancel)
-	env := testEnv(t, onePR(), a)
+	env := testEnv(t, dir, onePR(), a)
 	code, out, errOut := runInitCtx(ctx, env, "--write", "--cap", "10m")
 	t.Logf("sessions %v:\n%s", a.started, errOut)
 	if code != 130 || len(a.after) != 0 || a.started[len(a.started)-1] != "consolidate" {
@@ -295,7 +299,7 @@ func TestInterruptedBareRunWhileConsolidatingContinuesWithConsolidate(t *testing
 			t.Errorf("stderr says %q:\n%s", not, errOut)
 		}
 	}
-	if _, _, _, co, n := stored(t, env); co || n != 4 || branches(t) != "" || strings.Contains(out, "Wrote physa/init") {
-		t.Errorf("consolidation %v, %d recovered, branches %q\nstdout %s", co, n, branches(t), out)
+	if _, _, _, co, n := stored(t, env); co || n != 4 || branches(t, dir) != "" || strings.Contains(out, "Wrote physa/init") {
+		t.Errorf("consolidation %v, %d recovered, branches %q\nstdout %s", co, n, branches(t, dir), out)
 	}
 }

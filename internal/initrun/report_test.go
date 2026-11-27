@@ -36,6 +36,7 @@ func sectionBetween(t *testing.T, body string) {
 // and, plain, only there; with --json the write's value holds a report
 // object, and no report stands beside it.
 func TestReportWriteAfterStoredPhases(t *testing.T) {
+	t.Parallel()
 	env := consEnv(t, &consolidateAgent{merge: mergeSignIn}, mergeCaps)
 	code, out, errOut := runInit(env, "--consolidate", "--write")
 	if code != 0 {
@@ -86,8 +87,9 @@ func TestReportWriteAfterStoredPhases(t *testing.T) {
 // measure is given and none says it can't be; the exit code is the run's
 // own, 0.
 func TestReportFullRunWithoutWrite(t *testing.T) {
-	remoteRepo(t)
-	code, out, errOut := runInit(fullEnv(t, onePR(), newRoutedAgent()))
+	t.Parallel()
+	dir, _ := remoteRepo(t)
+	code, out, errOut := runInit(fullEnv(t, dir, onePR(), newRoutedAgent()))
 	if code != 0 {
 		t.Fatalf("code %d\nstdout %s\nstderr %s", code, out, errOut)
 	}
@@ -112,8 +114,8 @@ func TestReportFullRunWithoutWrite(t *testing.T) {
 		t.Errorf("stderr does not end with the run's spend:\n%s", errOut)
 	}
 
-	remoteRepo(t)
-	code, out, errOut = runInit(fullEnv(t, onePR(), newRoutedAgent()), "--json")
+	dir, _ = remoteRepo(t)
+	code, out, errOut = runInit(fullEnv(t, dir, onePR(), newRoutedAgent()), "--json")
 	var doc struct {
 		Recovery, Consolidation json.RawMessage
 		Report                  map[string]map[string]any
@@ -133,8 +135,9 @@ func TestReportFullRunWithoutWrite(t *testing.T) {
 // TestReportFullRunWriting: a full run with --write shows the report through
 // the body alone, its walk measures given.
 func TestReportFullRunWriting(t *testing.T) {
-	remoteRepo(t)
-	code, out, errOut := runInit(fullEnv(t, onePR(), newRoutedAgent()), "--write")
+	t.Parallel()
+	dir, _ := remoteRepo(t)
+	code, out, errOut := runInit(fullEnv(t, dir, onePR(), newRoutedAgent()), "--write")
 	if code != 0 {
 		t.Fatalf("code %d\nstdout %s\nstderr %s", code, out, errOut)
 	}
@@ -154,6 +157,7 @@ func TestReportFullRunWriting(t *testing.T) {
 // TestReportNotForAPhaseAlone: --place, --consolidate and --recover alone
 // print their own output and no report, plain or --json.
 func TestReportNotForAPhaseAlone(t *testing.T) {
+	t.Parallel()
 	cases := map[string][][]string{
 		"place": {{"--place"}, {"--place", "--json"}},
 		"consolidate and recover": {{"--consolidate"}, {"--consolidate", "--json"},
@@ -181,18 +185,19 @@ func TestReportNotForAPhaseAlone(t *testing.T) {
 // TestReportNotForANewCodebase: a new codebase's run, writing or not, prints
 // no report and its body has no measures.
 func TestReportNotForANewCodebase(t *testing.T) {
-	newCodebaseRepo(t)
+	t.Parallel()
+	dir := newCodebaseRepo(t)
 	answers := t.TempDir()
 	write(t, answers, "answers.txt", "1: Lathe\n2: Lathe turns sketches into cut lists.\n")
 	for _, args := range [][]string{{}, {"--json"}, {"--write"}, {"--write", "--json"}} {
 		args = append(args, "--answers", answers+"/answers.txt")
-		code, out, errOut := runInit(fullEnv(t, nil, newRoutedAgent()), args...)
+		code, out, errOut := runInit(fullEnv(t, dir, nil, newRoutedAgent()), args...)
 		if code != 0 || out == "" {
 			t.Fatalf("%v: code %d\nstdout %s\nstderr %s", args, code, out, errOut)
 		}
 		noReport(t, args, out)
 		if args[0] == "--write" { // so the next --write writes the branch afresh
-			gitIn(t, ".", "branch", "-q", "-D", "physa/init")
+			gitIn(t, dir, "branch", "-q", "-D", "physa/init")
 		}
 	}
 }

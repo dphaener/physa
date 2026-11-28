@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dphaener/physa/internal/initbranch"
 	"github.com/dphaener/physa/internal/vcs"
 )
 
@@ -41,6 +42,13 @@ func TestRefuseChecksTheWorkingTreeAtDir(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "(.physa/product/index.md in the working tree)") {
 		t.Errorf("err %v", err)
 	}
+	if !errors.Is(err, initbranch.ErrMapped) {
+		t.Errorf("err %v does not wrap ErrMapped", err)
+	}
+	const want = "the repo already has a map (.physa/product/index.md in the working tree); init only starts a map, and learning keeps an existing one current: run physa map learn"
+	if err != nil && err.Error() != want {
+		t.Errorf("err %q, want %q", err, want)
+	}
 	if len(asked) != 1 || asked[0] != dir {
 		t.Errorf("opened %v, want [%s]", asked, dir)
 	}
@@ -54,5 +62,34 @@ func TestRefuseLetsAnUnmappedWorkingTreeStart(t *testing.T) {
 	var asked []string
 	if err := Refuse(t.Context(), t.TempDir(), opener(&asked)); err != nil {
 		t.Errorf("err %v", err)
+	}
+}
+
+// reworded is a refusal whose text shares no words with the sentinel's.
+type reworded struct{}
+
+func (reworded) Error() string { return "a map lives here" }
+func (reworded) Unwrap() error { return initbranch.ErrMapped }
+
+// openFailing is an open that fails with err.
+func openFailing(err error) func(context.Context, string) (vcs.Writer, error) {
+	return func(context.Context, string) (vcs.Writer, error) { return nil, err }
+}
+
+func TestDiscoveryOffMatchesARewordedRefusal(t *testing.T) {
+	t.Parallel()
+	// The old match searched the text for "already has a map" and would
+	// have missed this refusal; the sentinel finds it however it is worded.
+	off := DiscoveryOff(t.Context(), t.TempDir(), openFailing(reworded{}))
+	if off != "discovery not started: the repo has a map" {
+		t.Errorf("off %q", off)
+	}
+}
+
+func TestDiscoveryOffReportsAnUnrelatedError(t *testing.T) {
+	t.Parallel()
+	off := DiscoveryOff(t.Context(), t.TempDir(), openFailing(errors.New("disk gone")))
+	if off != "discovery not started: could not tell whether the repo has a map: disk gone" {
+		t.Errorf("off %q", off)
 	}
 }

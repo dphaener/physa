@@ -429,6 +429,9 @@ func TestExistingMapIsRefused(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "the repo already has a map ("+p+" on origin/main)") || !strings.Contains(err.Error(), "physa map learn") {
 				t.Fatalf("err = %v, want the existing map refused, naming %s", err, p)
 			}
+			if !errors.Is(err, ErrMapped) {
+				t.Errorf("err = %v, want it to wrap ErrMapped", err)
+			}
 			if ref(f.dir, Branch) != "" || ref(f.bare, Branch) != "" {
 				t.Error("a branch was written")
 			}
@@ -614,6 +617,9 @@ func TestHasMap(t *testing.T) {
 			t.Logf("HasMap: %v", err)
 			if err == nil || !strings.Contains(err.Error(), "the repo already has a map ("+p+" on ") || !strings.Contains(err.Error(), "run physa map learn") {
 				t.Fatalf("HasMap with a map = %v, want the refusal naming %s", err, p)
+			}
+			if !errors.Is(err, ErrMapped) {
+				t.Errorf("HasMap with a map = %v, want it to wrap ErrMapped", err)
 			}
 		})
 	}

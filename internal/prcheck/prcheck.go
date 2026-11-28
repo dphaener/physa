@@ -59,7 +59,7 @@ type Problem struct {
 func Run(ctx context.Context, dir string, repo vcs.Repo, rng string, prExists func(ctx context.Context, n int) (bool, error)) (Result, error) {
 	res, err := mapcheck.CheckWith(ctx, dir, mapcheck.Options{
 		PRExists: prExists,
-		OpenRepo: func(context.Context, string) (vcs.Repo, error) { return repo, nil },
+		OpenRepo: func(context.Context, string) (mapcheck.Repo, error) { return repo, nil },
 	})
 	if err != nil {
 		return Result{}, err

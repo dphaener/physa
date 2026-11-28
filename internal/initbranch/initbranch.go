@@ -244,7 +244,7 @@ func commit(ctx context.Context, w vcs.Writer, c vcs.Copy, m Map, o Options, out
 		return err
 	}
 	res, err := mapcheck.CheckWith(ctx, c.Dir(), mapcheck.Options{PRExists: o.PRExists,
-		OpenRepo: func(context.Context, string) (vcs.Repo, error) { return w, nil }})
+		OpenRepo: func(context.Context, string) (mapcheck.Repo, error) { return w, nil }})
 	if err != nil {
 		return fmt.Errorf("the map init wrote cannot be read: %w", err)
 	}

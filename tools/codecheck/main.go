@@ -16,7 +16,10 @@
 // under internal/ reads the process's working directory or environment
 // itself, with os.Getwd, os.Getenv, os.LookupEnv, os.Environ, os.UserHomeDir,
 // os.UserConfigDir, os.UserCacheDir or os.ExpandEnv: the command reads them
-// once and passes them down. procAllowlist names each exception and why.
+// once and passes them down. procAllowlist names each exception and why. It
+// also checks that a package taking the port vcs.Repo uses four or more of
+// its methods (tools/codecheck/repouse): one that uses fewer declares its own
+// small interface. repoAllowlist names each exception and why.
 package main
 
 import (
@@ -34,6 +37,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/dphaener/physa/tools/codecheck/repouse"
 )
 
 // sizeBudget is the most non-blank, non-test lines a package may hold. Going
@@ -123,7 +128,12 @@ const (
 	ruleTestSwap = "tests-inject-fakes"
 	ruleRemoved  = "removed-packages"
 	ruleProcess  = "process-from-command"
+	ruleRepo     = "consumer-interfaces"
 )
+
+// repoAllowlist maps a package directory, relative to the module, to the
+// lasting reason it may take vcs.Repo whole for three methods or fewer.
+var repoAllowlist = map[string]string{}
 
 // stateDir is the one package, with its subdirectories, that may write the
 // engine's tables (03 §5.1).
@@ -253,6 +263,17 @@ func scan(root string, budgets map[string]int) ([]Violation, int, error) {
 		return nil, 0, err
 	}
 	out = append(out, swaps...)
+	files := map[string][]string{}
+	for dir, pk := range pkgs {
+		files[dir] = pk.files
+	}
+	found, err := repouse.Check(root, module, files, repoAllowlist)
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, f := range found {
+		out = append(out, Violation{f.Dir, ruleRepo, f.Message})
+	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		if a.Dir != b.Dir {

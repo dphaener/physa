@@ -6,7 +6,7 @@
 // leaves it (a capability folder, or at a change from before the folders an
 // old capability file), except changes made before the map, which serve no
 // capability yet and get no finding, and prints a range's changes and findings as text or JSON. It reads
-// history only through a vcs.Repo and never changes it.
+// history only through its Repo, a part of vcs.Repo, and never changes it.
 package history
 
 import (
@@ -14,6 +14,14 @@ import (
 
 	"github.com/dphaener/physa/internal/vcs"
 )
+
+// Repo is the smallest part of vcs.Repo that reading anchors from history
+// reads.
+type Repo interface {
+	Changes(ctx context.Context, rng string) ([]vcs.Change, error)
+	Resolve(ctx context.Context, ref string) (id string, ok bool)
+	Files(ctx context.Context, id, dir string) ([]string, error)
+}
 
 // CapabilitiesDir is where the map keeps its capability folders (and, in the
 // old layout, its capability files), relative to the repo's working
@@ -35,7 +43,7 @@ type Commit struct {
 // Read returns the non-merge changes of the range rng, newest first, each
 // with the capabilities its trailers name. The adapter's own message is the
 // error when the range is not valid.
-func Read(ctx context.Context, repo vcs.Repo, rng string) ([]Commit, error) {
+func Read(ctx context.Context, repo Repo, rng string) ([]Commit, error) {
 	changes, err := repo.Changes(ctx, rng)
 	if err != nil {
 		return nil, err

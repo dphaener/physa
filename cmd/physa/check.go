@@ -71,10 +71,15 @@ func (d deps) checkBare(ctx context.Context, dir string, o changesOptions, stdou
 	return 0
 }
 
+// mapRepo opens git's repo at dir as the part of it the map check reads.
+func (d deps) mapRepo(ctx context.Context, dir string) (mapcheck.Repo, error) {
+	return d.openRepo(ctx, dir)
+}
+
 // checkMap reports the map in dir: 0 when it is sound, 1 with problems, 2 when
 // it cannot be read. Its messages start with name.
 func (d deps) checkMap(ctx context.Context, dir, name string, stdout, stderr io.Writer) int {
-	res, err := mapcheck.CheckWith(ctx, dir, mapcheck.Options{PRExists: d.prResolver(dir), OpenRepo: d.openRepo})
+	res, err := mapcheck.CheckWith(ctx, dir, mapcheck.Options{PRExists: d.prResolver(dir), OpenRepo: d.mapRepo})
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return 2

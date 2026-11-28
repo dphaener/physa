@@ -13,7 +13,6 @@ import (
 	"github.com/dphaener/physa/internal/mapcheck"
 	"github.com/dphaener/physa/internal/mapfile"
 	"github.com/dphaener/physa/internal/mapfolder"
-	"github.com/dphaener/physa/internal/vcs"
 )
 
 // mapDir is the map's directory under the repo root.
@@ -115,7 +114,7 @@ func applyTo(ctx context.Context, dir, docRoot string, m *mapfile.Map, p draft.P
 
 	opts := mapcheck.Options{DocRoot: root, PRExists: o.PRExists}
 	if o.OpenRepo != nil {
-		opts.OpenRepo = func(ctx context.Context, _ string) (vcs.Repo, error) { return o.OpenRepo(ctx, root) }
+		opts.OpenRepo = func(ctx context.Context, _ string) (mapcheck.Repo, error) { return o.OpenRepo(ctx, root) }
 	}
 	res, err := mapcheck.CheckWith(ctx, tmp, opts)
 	if err != nil {

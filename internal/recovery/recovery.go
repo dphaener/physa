@@ -22,12 +22,12 @@ import (
 
 	"github.com/dphaener/physa/internal/adapter"
 	"github.com/dphaener/physa/internal/initrecord"
+	"github.com/dphaener/physa/internal/mapcheck"
 	"github.com/dphaener/physa/internal/productpromise"
 	"github.com/dphaener/physa/internal/reading"
 	"github.com/dphaener/physa/internal/recovering"
 	"github.com/dphaener/physa/internal/recoverinput"
 	"github.com/dphaener/physa/internal/store"
-	"github.com/dphaener/physa/internal/vcs"
 )
 
 // Each number below is a first guess, to be tuned from real runs
@@ -82,9 +82,9 @@ type Session struct {
 	// PRExists tells whether a PR exists, asked only for numbers the gather
 	// does not hold. Nil checks #N anchors for form only.
 	PRExists func(context.Context, int) (bool, error)
-	// OpenRepo opens Root's version control to resolve commit anchors. Nil
-	// leaves each unresolved, a problem.
-	OpenRepo func(context.Context, string) (vcs.Repo, error)
+	// OpenRepo opens Root's version control, as the part mapcheck reads, to
+	// resolve commit anchors. Nil leaves each unresolved, a problem.
+	OpenRepo func(context.Context, string) (mapcheck.Repo, error)
 	// Progress receives one line before the sessions start and one as each
 	// capability ends; nil drops them.
 	Progress io.Writer

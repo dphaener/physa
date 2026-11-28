@@ -6,8 +6,6 @@ import (
 	"path"
 	"regexp"
 	"strings"
-
-	"github.com/dphaener/physa/internal/vcs"
 )
 
 // Kinds of finding Check reports.
@@ -146,7 +144,7 @@ func splitSlugs(value string) []string {
 // Findings follow commit order; for each commit, missing or multiple come
 // before unknown slugs, each in the order written. The error is for a commit
 // whose files version control cannot list.
-func Check(ctx context.Context, repo vcs.Repo, commits []Commit) ([]Finding, error) {
+func Check(ctx context.Context, repo Repo, commits []Commit) ([]Finding, error) {
 	findings := []Finding{}
 	for _, c := range commits {
 		before, err := beforeTheMap(ctx, repo, c.Hash)
@@ -192,7 +190,7 @@ const (
 // beforeTheMap reports whether the parent of change id leaves no map: neither
 // the folder layout (a file under .physa/product/) nor the old one
 // (.physa/product.md). A root change has no parent, so it is before the map.
-func beforeTheMap(ctx context.Context, repo vcs.Repo, id string) (bool, error) {
+func beforeTheMap(ctx context.Context, repo Repo, id string) (bool, error) {
 	parent, ok := repo.Resolve(ctx, id+"^")
 	if !ok {
 		if _, found := repo.Resolve(ctx, id); found {
@@ -227,7 +225,7 @@ var validSlug = regexp.MustCompile(`^[a-z0-9-]+$`)
 // directory, so a capability's folder is found by listing that folder, once
 // for each valid slug named; the old <slug>.md listing is read only when a
 // slug is still unknown and the map has no .physa/product/ folder.
-func slugsAt(ctx context.Context, repo vcs.Repo, id string, named []string) (map[string]bool, error) {
+func slugsAt(ctx context.Context, repo Repo, id string, named []string) (map[string]bool, error) {
 	known := map[string]bool{}
 	var pending []string
 	for _, s := range named {

@@ -38,13 +38,13 @@ type Store interface {
 }
 
 // Session is how the phase's sessions are run: the agent, the repo's root
-// where each runs read-only, the repo (which must be a vcs.Tracker), where
-// progress lines go, the clock (nil is time.Now) and the most listing
+// where each runs read-only, the repo's tracked files,
+// where progress lines go, the clock (nil is time.Now) and the most listing
 // characters a grouping session is given (0 is DefaultPartChars).
 type Session struct {
 	Agent     func() (adapter.Adapter, error)
 	Root      string
-	Repo      vcs.Repo
+	Repo      vcs.Tracker
 	Progress  io.Writer
 	Now       func() time.Time
 	PartChars int
@@ -96,11 +96,7 @@ func Run(ctx context.Context, st Store, s Session) (Result, error) {
 	if !ok {
 		return res, store.ErrNoGather
 	}
-	tr, ok := s.Repo.(vcs.Tracker)
-	if !ok {
-		return res, errors.New("the repo cannot list its tracked files, so its areas cannot be found")
-	}
-	tracked, err := tr.Tracked(ctx)
+	tracked, err := s.Repo.Tracked(ctx)
 	if err != nil {
 		return res, err
 	}

@@ -296,7 +296,7 @@ func TestBranchTreePassesTheMapCheck(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "check")
 	gitIn(t, f.dir, "worktree", "add", "-q", "--detach", dir, Branch)
 	defer gitIn(t, f.dir, "worktree", "remove", "--force", dir)
-	res, err := mapcheck.CheckWith(t.Context(), dir, mapcheck.Options{OpenRepo: func(_ context.Context, d string) (vcs.Repo, error) {
+	res, err := mapcheck.CheckWith(t.Context(), dir, mapcheck.Options{OpenRepo: func(_ context.Context, d string) (mapcheck.Repo, error) {
 		return git.Open(context.Background(), d, gitEnv)
 	}})
 	if err != nil || len(res.Problems) > 0 || res.Capabilities != 2 {
@@ -626,7 +626,7 @@ func checkBranch(t *testing.T, f *fixture, capabilities int) {
 	dir := filepath.Join(t.TempDir(), "check")
 	gitIn(t, f.dir, "worktree", "add", "-q", "--detach", dir, Branch)
 	defer gitIn(t, f.dir, "worktree", "remove", "--force", dir)
-	res, err := mapcheck.CheckWith(t.Context(), dir, mapcheck.Options{OpenRepo: func(_ context.Context, d string) (vcs.Repo, error) {
+	res, err := mapcheck.CheckWith(t.Context(), dir, mapcheck.Options{OpenRepo: func(_ context.Context, d string) (mapcheck.Repo, error) {
 		return git.Open(context.Background(), d, gitEnv)
 	}})
 	if err != nil || len(res.Problems) > 0 || res.Capabilities != capabilities {
@@ -729,7 +729,7 @@ func TestProductRulesAreWrittenAndPassTheCheck(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "check")
 	gitIn(t, f.dir, "worktree", "add", "-q", "--detach", dir, Branch)
 	defer gitIn(t, f.dir, "worktree", "remove", "--force", dir)
-	res, err := mapcheck.CheckWith(t.Context(), dir, mapcheck.Options{OpenRepo: func(_ context.Context, d string) (vcs.Repo, error) {
+	res, err := mapcheck.CheckWith(t.Context(), dir, mapcheck.Options{OpenRepo: func(_ context.Context, d string) (mapcheck.Repo, error) {
 		return git.Open(context.Background(), d, gitEnv)
 	}})
 	if err != nil || len(res.Problems) > 0 {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/dphaener/physa/internal/adapter"
 	"github.com/dphaener/physa/internal/forge"
+	"github.com/dphaener/physa/internal/mapcheck"
 	"github.com/dphaener/physa/internal/mapfolder"
 	"github.com/dphaener/physa/internal/propose"
 	"github.com/dphaener/physa/internal/vcs"
@@ -119,7 +120,7 @@ func (f *fixture) opts(a *fakeAgent, push, pr bool) Options {
 		Session: propose.Session{
 			Agent:    func() (adapter.Adapter, error) { return a, nil },
 			Appetite: 40000,
-			Check: propose.Options{OpenRepo: func(_ context.Context, d string) (vcs.Repo, error) {
+			Check: propose.Options{OpenRepo: func(_ context.Context, d string) (mapcheck.Repo, error) {
 				return git.Open(context.Background(), d, gitEnv)
 			}},
 		}}

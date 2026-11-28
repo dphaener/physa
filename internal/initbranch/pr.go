@@ -164,7 +164,7 @@ func questions(b *strings.Builder, m Map, prod *mapfile.File, files map[string]*
 func dropped(b *strings.Builder, m Map) {
 	n := 0
 	for _, d := range m.Summary.Dropped {
-		fmt.Fprintf(b, "- proposal: %s\n", drop(d))
+		fmt.Fprintf(b, "- consolidation: %s\n", drop(d))
 		n++
 	}
 	for _, c := range m.Capabilities {

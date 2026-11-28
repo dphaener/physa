@@ -516,7 +516,7 @@ func TestBodySummarisesTheRun(t *testing.T) {
 		"### delivery\n\n- rule: Sends are queued (from docs/vision.md)\n",
 		"### billing\n\nNot yet recovered: the run stopped before reaching it. Its folder holds its promise only",
 		"- product: Should ordering be per customer? (" + f.first[:7] + " #3)\n- delivery: Should ordering be per customer?\n",
-		"- proposal: capability \"misc\": the name is not lowercase words joined by single hyphens\n",
+		"- consolidation: capability \"misc\": the name is not lowercase words joined by single hyphens\n",
 		"- delivery: decision \"Six attempts\": a decision needs a date\n",
 		"| propose | 1000 | 200 | 300 | 2.3k | about $0.01 |\n| recover | 4000 | 0 | 700 | 4.7k | none: no price yet |\n| total | 5000 | 200 | 1000 | 7k | none: no price yet |\n",
 		"Installed at .git/hooks/prepare-commit-msg",
@@ -658,7 +658,7 @@ func TestWriteDropsWhatTheCheckWouldReject(t *testing.T) {
 		"- delivery: rule \"Sends are *queued*\": heading",
 		"- delivery: decision \"Six attempts\": its heading is the same as, or has the anchor of,",
 		"- billing: capability \"billing\": its recovered text does not split into a folder (line ",
-		"- proposal: question \"Should ordering be per customer?\": its heading is the same as, or has the anchor of,",
+		"- consolidation: question \"Should ordering be per customer?\": its heading is the same as, or has the anchor of,",
 		"- product: Is html allowed in notes?",
 	} {
 		if !strings.Contains(out.Body, want) {

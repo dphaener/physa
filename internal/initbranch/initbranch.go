@@ -91,8 +91,8 @@ type Drop struct {
 
 // Summary is what the PR body reports beside the files.
 type Summary struct {
-	// Dropped are what proposing took out, with the malformed items of its
-	// reply.
+	// Dropped are what consolidation took out across capabilities: the
+	// overviews of merged capabilities and conflicting terms.
 	Dropped []Drop
 	// Tokens are the tokens spent, one row per phase.
 	Tokens []Tokens

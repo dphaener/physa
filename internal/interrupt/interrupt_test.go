@@ -27,9 +27,9 @@ func TestInterruptSaysWhatWasKeptAndHowToContinue(t *testing.T) {
 		t.Errorf("said %q\nwant %q", w.String(), want)
 	}
 	for got, want := range map[string]string{
-		Kept(0):             "0 capabilities recovered in this run are kept",
-		Kept(1):             "1 capability recovered in this run is kept",
-		Nothing("the walk"): "nothing of the walk was stored",
+		Kept(0):              "0 capabilities recovered in this run are kept",
+		Kept(1):              "1 capability recovered in this run is kept",
+		Nothing("the areas"): "nothing of the areas was stored",
 	} {
 		if got != want {
 			t.Errorf("%q, want %q", got, want)

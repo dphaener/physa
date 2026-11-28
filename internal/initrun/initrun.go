@@ -31,7 +31,7 @@ import (
 	"github.com/dphaener/physa/internal/spend"
 	"github.com/dphaener/physa/internal/store"
 	"github.com/dphaener/physa/internal/vcs"
-	"github.com/dphaener/physa/internal/walk"
+	"github.com/dphaener/physa/internal/walkrun"
 )
 
 // Env is what init reaches outside itself through, each a seam the caller owns: the process's
@@ -252,15 +252,21 @@ func (r *run) areas(ctx context.Context) int {
 	return 0
 }
 
-// walk names each stored area's capabilities with their footprints, stores them in init's record and prints them.
+// walk names each stored area's capabilities with their footprints, keeping in init's record each area
+// finished whole, stores the walk once every area is, and prints it. A stop says what was kept.
 func (r *run) walk(ctx context.Context) int {
 	from := r.meter.Count()
-	res, err := walk.Run(ctx, r.st, walk.Session{Agent: r.agent, Root: r.root, Progress: r.stderr, Now: r.env.Now})
+	res, err := walkrun.Run(ctx, r.st, walkrun.Session{Agent: r.agent, Root: r.root, Progress: r.stderr, Now: r.env.Now})
 	r.spent(ctx, "walk", from)
-	if err != nil {
-		return r.fail(ctx, interrupt.Nothing("the walk"), err)
+	if stuck := (*walkrun.Stuck)(nil); err != nil && !interrupt.Interrupted(ctx) && errors.As(err, &stuck) {
+		return failed(r.stderr, err) // it names the stuck areas and what was kept; 2 even when the cap stopped the run too
+	} else if err != nil { // the cap or an interrupt: the areas finished whole are kept, and --walk walks the rest
+		if r.guard.Stopped() && !interrupt.Interrupted(ctx) {
+			fmt.Fprintf(r.stderr, "physa init: walk: %s\n", res.KeptLine())
+		}
+		return r.fail(ctx, res.KeptLine(), err)
 	}
-	r.p.emit("walk", func(w io.Writer) error { return walk.Text(w, res) }, func(w io.Writer) error { return json.NewEncoder(w).Encode(res) })
+	r.p.emit("walk", func(w io.Writer) error { return walkrun.Text(w, res) }, func(w io.Writer) error { return json.NewEncoder(w).Encode(res) })
 	return 0
 }
 

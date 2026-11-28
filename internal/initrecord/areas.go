@@ -17,8 +17,9 @@ type Areas struct {
 	Body                       []byte
 }
 
-// PutAreas replaces the stored areas with a, and clears the walk, placement and
-// consolidation made from the old ones, in one transaction.
+// PutAreas replaces the stored areas with a, and clears the walk, the areas it
+// kept, placement and consolidation made from the old ones, in one
+// transaction.
 func (s *Store) PutAreas(ctx context.Context, a Areas) error {
 	tx, err := s.DB().BeginTx(ctx, nil)
 	if err != nil {
@@ -26,6 +27,9 @@ func (s *Store) PutAreas(ctx context.Context, a Areas) error {
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `DELETE FROM init_walk`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM init_walk_area`); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM init_place`); err != nil {

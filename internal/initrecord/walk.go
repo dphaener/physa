@@ -18,8 +18,9 @@ type Walk struct {
 	Body                       []byte
 }
 
-// PutWalk replaces the stored walk with w, and clears the placement and
-// consolidation made from the old one, in one transaction.
+// PutWalk replaces the stored walk with w, and clears the areas kept while it
+// was walked, which it replaces, and the placement and consolidation made from
+// the old one, in one transaction.
 func (s *Store) PutWalk(ctx context.Context, w Walk) error {
 	tx, err := s.DB().BeginTx(ctx, nil)
 	if err != nil {
@@ -30,6 +31,9 @@ func (s *Store) PutWalk(ctx context.Context, w Walk) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM init_consolidate`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM init_walk_area`); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO init_walk (id, areas_at, at, model, input, cached_input, output, body) VALUES (1, ?, ?, ?, ?, ?, ?, ?)`, ts(w.AreasAt), ts(w.At), w.Model, w.Input, w.CachedInput, w.Output, string(w.Body)); err != nil {

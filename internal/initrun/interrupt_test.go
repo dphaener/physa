@@ -224,32 +224,73 @@ func TestInterruptedRecoverKeepsWhatWasRecovered(t *testing.T) {
 	}
 }
 
-// TestInterruptedWalkStoresNothing checks that a --walk whose ctx is
-// cancelled while a session walks exits 130, says nothing of the walk was
-// stored and that physa init --walk continues, and stores no walk.
-func TestInterruptedWalkStoresNothing(t *testing.T) {
+// TestInterruptedWalkKeepsItsWholeAreasAndContinues checks that a --walk
+// whose ctx is cancelled while one area's session walks, after the other
+// area's ended whole, exits 130, says that area is kept and that physa init
+// --walk continues, and stores no walk. A second --walk says what it kept,
+// starts a session only for the area left, and stores the walk, which
+// --place then reads.
+func TestInterruptedWalkKeepsItsWholeAreasAndContinues(t *testing.T) {
 	t.Parallel()
-	dir := fourRepo(t)
-	env := testEnv(t, dir, onePR(), newCutAgent("", nil))
-	for _, phase := range []string{"--gather", "--areas"} {
-		if code, _, errOut := runInit(env, phase); code != 0 {
-			t.Fatalf("%s: %d %q", phase, code, errOut)
-		}
-	}
+	env, _ := walkEnv(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	a := newCutAgent("walk", cancel)
+	a := &walkAgent{next: &areaAgent{}, cut: "zz-second-marker", cancel: cancel}
 	env.Agent = func(string) (adapter.Adapter, error) { return a, nil }
 	code, out, errOut := runInitCtx(ctx, env, "--walk")
-	want := "physa init: interrupted: nothing more was started and sessions running were stopped; nothing of the walk was stored. To continue, run physa init --walk.\n"
-	if code != 130 || out != "" || errOut[strings.LastIndex(errOut[:len(errOut)-1], "\n")+1:] != want {
-		t.Fatalf("code %d\nstdout %s\nstderr %s\nwant last line %q", code, out, errOut, want)
+	want := "physa init: interrupted: nothing more was started and sessions running were stopped; 1 of 2 areas is kept, and physa init --walk walks the other 1. To continue, run physa init --walk.\n"
+	if code != 130 || out != "" || !strings.HasSuffix(errOut, want) {
+		t.Fatalf("code %d, sessions %v\nstdout %s\nstderr %s\nwant last line %q", code, a.walked(), out, errOut, want)
 	}
-	if strings.Contains(errOut, "context canceled") {
-		t.Errorf("stderr:\n%s", errOut)
+	for _, not := range []string{"context canceled", "did not end whole", "nothing of the walk"} {
+		if strings.Contains(errOut, not) {
+			t.Errorf("stderr says %q:\n%s", not, errOut)
+		}
 	}
 	if ar, wk, _, _, _ := stored(t, env); !ar || wk {
 		t.Errorf("areas stored %v, walk stored %v; want the areas kept and no walk", ar, wk)
+	}
+
+	b := &walkAgent{next: &areaAgent{}}
+	env.Agent = func(string) (adapter.Adapter, error) { return b, nil }
+	code, out, errOut = runInit(env, "--walk")
+	if code != 0 || !slices.Equal(b.walked(), []string{"zz-second-marker"}) {
+		t.Fatalf("second walk: code %d, sessions %v, want only zz-second-marker\nstdout %s\nstderr %s", code, b.walked(), out, errOut)
+	}
+	if !strings.Contains(errOut, "physa init: walk: 1 of 2 areas is kept from an earlier walk; walking the other 1\n") {
+		t.Errorf("the second walk does not say what it kept:\n%s", errOut)
+	}
+	if _, wk, _, _, _ := stored(t, env); !wk {
+		t.Fatal("the continued walk stored no walk")
+	}
+	if code, _, errOut := runInit(env, "--place"); code != 0 {
+		t.Errorf("place on the continued walk: %d %s", code, errOut)
+	}
+	if _, _, pl, _, _ := stored(t, env); !pl {
+		t.Error("no placements stored from the continued walk")
+	}
+}
+
+// TestInterruptedBareRunWhileWalkingContinuesWithWalk checks that a bare run
+// interrupted in the walk's first session exits 130, says no area was kept,
+// and gives physa init --walk first, then each later phase, to continue.
+func TestInterruptedBareRunWhileWalkingContinuesWithWalk(t *testing.T) {
+	t.Parallel()
+	dir := fourRepo(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a := newCutAgent("walk", cancel)
+	env := testEnv(t, dir, onePR(), a)
+	code, out, errOut := runInitCtx(ctx, env, "--write")
+	if code != 130 || len(a.after) != 0 {
+		t.Fatalf("code %d, sessions %v, after the cancel %v\nstdout %s\nstderr %s", code, a.started, a.after, out, errOut)
+	}
+	want := "; no area was finished, so nothing of the walk was kept. To continue, run physa init --walk, then physa init --place, physa init --recover and physa init --consolidate --write.\n"
+	if !strings.HasSuffix(errOut, want) {
+		t.Errorf("stderr does not end with %q:\n%s", want, errOut)
+	}
+	if ar, wk, _, _, _ := stored(t, env); !ar || wk || branches(t, dir) != "" {
+		t.Errorf("areas stored %v, walk stored %v, branches %q", ar, wk, branches(t, dir))
 	}
 }
 

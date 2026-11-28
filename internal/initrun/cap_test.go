@@ -117,7 +117,8 @@ func TestCappedRecoverStopsThenContinues(t *testing.T) {
 
 // TestCappedWalkStopsCleanly checks that a --walk capped at 1k tokens, less
 // than any session's budget, starts no session, stores no walk, keeps the
-// stored areas, says no phase failed and gives physa init --walk to continue.
+// stored areas, says no area was kept and no phase failed, and gives physa
+// init --walk to continue.
 func TestCappedWalkStopsCleanly(t *testing.T) {
 	t.Parallel()
 	env, a := walkEnv(t)
@@ -127,7 +128,7 @@ func TestCappedWalkStopsCleanly(t *testing.T) {
 	}
 	for _, want := range []string{
 		"physa init: the cap is 1k tokens: init stops before a session that would pass it;",
-		"physa init: the cap of 1k tokens was reached: nothing more was started and sessions already running finished; init has spent ",
+		"physa init: walk: no area was finished, so nothing of the walk was kept\nphysa init: the cap of 1k tokens was reached: nothing more was started and sessions already running finished; init has spent ",
 		"To continue, run physa init --walk with a larger --cap, or none.\n",
 	} {
 		if !strings.Contains(errOut, want) {
@@ -147,6 +148,73 @@ func TestCappedWalkStopsCleanly(t *testing.T) {
 	}
 	if _, ok, err := initrecord.Of(st).Areas(context.Background()); !ok || err != nil {
 		t.Errorf("the areas were not kept: %v %v", ok, err)
+	}
+}
+
+// TestCappedWalkKeepsItsWholeAreasAndContinues checks that a --walk the cap
+// stops after one area exits 1, says before the cap's line that the area is
+// kept and that physa init --walk walks the other, and stores no walk; a
+// second --walk starts a session only for the area left, stores the walk,
+// and --place then reads it. It uses the real guard: a cap of 150k tokens
+// holds one walk session's budget (about 90k: the reply reserve five times
+// over and the prompt twice) but not two at once, and a session the fake
+// says used 1M tokens leaves no room for the next, so exactly one area,
+// either, is walked whichever starts first.
+func TestCappedWalkKeepsItsWholeAreasAndContinues(t *testing.T) {
+	t.Parallel()
+	env, a := walkEnv(t)
+	a.tokens = adapter.Tokens{Input: 1_000_000}
+	code, out, errOut := runInit(env, "--walk", "--cap", "150k")
+	if code != 1 || a.starts != 1 || out != "" {
+		t.Fatalf("code %d, sessions %v\nstdout %s\nstderr %s", code, a.walked(), out, errOut)
+	}
+	inOrder(t, errOut, "physa init: walk: 1 of 2 areas is kept, and physa init --walk walks the other 1\n",
+		"physa init: the cap of 150k tokens was reached: ", "To continue, run physa init --walk with a larger --cap, or none.\n")
+	if strings.Contains(errOut, "did not end whole") || strings.Contains(errOut, "nothing of the walk") {
+		t.Errorf("a line says the walk failed or kept nothing:\n%s", errOut)
+	}
+	if ar, wk, _, _, _ := stored(t, env); !ar || wk {
+		t.Errorf("areas stored %v, walk stored %v; want the areas kept and no walk", ar, wk)
+	}
+
+	first := a.walked()
+	b := &walkAgent{next: &areaAgent{}}
+	env.Agent = func(string) (adapter.Adapter, error) { return b, nil }
+	code, out, errOut = runInit(env, "--walk")
+	rest := slices.DeleteFunc([]string{"zz-area-marker", "zz-second-marker"}, func(n string) bool { return slices.Contains(first, n) })
+	if code != 0 || !slices.Equal(b.walked(), rest) {
+		t.Fatalf("second walk: code %d, sessions %v, want %v\nstdout %s\nstderr %s", code, b.walked(), rest, out, errOut)
+	}
+	if !strings.Contains(errOut, "physa init: walk: 1 of 2 areas is kept from an earlier walk; walking the other 1\n") {
+		t.Errorf("the second walk does not say what it kept:\n%s", errOut)
+	}
+	if code, _, errOut := runInit(env, "--place"); code != 0 {
+		t.Errorf("place on the continued walk: %d %s", code, errOut)
+	}
+	if _, wk, pl, _, _ := stored(t, env); !wk || !pl {
+		t.Errorf("walk stored %v, placements stored %v", wk, pl)
+	}
+}
+
+// TestStuckWalkAreaBesideTheCapExitsTwo checks that a --walk in which one
+// area's session failed and the cap refused the other exits 2, as a
+// recovery in which a capability failed does: it names the stuck area and
+// still says the cap was reached. The cap holds one session, as in
+// TestCappedWalkKeepsItsWholeAreasAndContinues; every walk session fails, so
+// whichever area started is the stuck one.
+func TestStuckWalkAreaBesideTheCapExitsTwo(t *testing.T) {
+	t.Parallel()
+	env, a := walkEnv(t)
+	a.tokens = adapter.Tokens{Input: 1_000_000}
+	a.fail = map[string]bool{"zz-area-marker": true, "zz-second-marker": true}
+	code, out, errOut := runInit(env, "--walk", "--cap", "150k")
+	if code != 2 || a.starts != 1 || out != "" {
+		t.Fatalf("code %d, sessions %v\nstdout %s\nstderr %s", code, a.walked(), out, errOut)
+	}
+	inOrder(t, errOut, "physa init: 1 of 2 areas did not end whole: "+a.walked()[0]+": ", "no area was finished, so nothing of the walk was kept\n",
+		"physa init: the cap of 150k tokens was reached: ")
+	if _, wk, _, _, _ := stored(t, env); wk {
+		t.Error("a walk was stored")
 	}
 }
 
@@ -263,7 +331,7 @@ func stored(t *testing.T, env Env) (areas, walked, placed, consolidated bool, re
 
 // TestBareCappedRunStoppedInTheWalkNamesTheWalkFirst checks that a bare run
 // the cap stops before the walk's first session exits 1, keeps the areas,
-// stores no walk, writes nothing though --write was typed, and gives physa
+// says no area of the walk was kept, stores no walk, writes nothing though --write was typed, and gives physa
 // init --walk first and each later phase after it, the write flags on the
 // --consolidate line alone and the gather's bound on none.
 func TestBareCappedRunStoppedInTheWalkNamesTheWalkFirst(t *testing.T) {
@@ -281,6 +349,7 @@ func TestBareCappedRunStoppedInTheWalkNamesTheWalkFirst(t *testing.T) {
 	if !strings.HasSuffix(errOut, "To continue, run physa init --walk, then physa init --place, physa init --recover and physa init --consolidate --write, with a larger --cap on each line that starts sessions, or none.\n") {
 		t.Errorf("stderr:\n%s", errOut)
 	}
+	inOrder(t, errOut, "physa init: walk: no area was finished, so nothing of the walk was kept\n", "physa init: the cap of $0.80 was reached: ")
 	if strings.Contains(errOut, "did not end whole") || strings.Contains(errOut, "this run spent") {
 		t.Errorf("the stop is said as a failure, or as a run that ended:\n%s", errOut)
 	}

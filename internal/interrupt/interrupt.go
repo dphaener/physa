@@ -37,7 +37,8 @@ func Kept(n int) string {
 }
 
 // Nothing is what a phase that stores only when whole kept when
-// interrupted: nothing of what (such as "the walk") was stored.
+// interrupted: nothing of what (such as "the areas") was stored. The walk
+// keeps the areas it finished, so it says what walkrun's KeptLine does.
 func Nothing(what string) string { return "nothing of " + what + " was stored" }
 
 // Say prints Line with kept and continueLine on w, after "physa init: ",

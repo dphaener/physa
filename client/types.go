@@ -1,10 +1,6 @@
 package client
 
-import (
-	"encoding/json"
-
-	"github.com/dphaener/physa/internal/plan"
-)
+import "encoding/json"
 
 // RepoIn is the input of the methods that list: the repo to read.
 type RepoIn struct {
@@ -140,6 +136,16 @@ type RevisionOut struct {
 	Changes []string `json:"changes" desc:"The names of its changes."`
 }
 
+// ChangeOut is one planned change of a plan.
+type ChangeOut struct {
+	Name       string   `json:"name"`
+	Capability string   `json:"capability"`
+	What       string   `json:"what"`
+	Acceptance []string `json:"acceptance"`
+	MustNot    []string `json:"must_not"`
+	After      []string `json:"after"`
+}
+
 // PlanOut is a pursuit's current plan.
 type PlanOut struct {
 	Pursuit string        `json:"pursuit" desc:"The pursuit."`
@@ -148,7 +154,7 @@ type PlanOut struct {
 	Reason  string        `json:"reason,omitempty" desc:"Why the current revision was made; empty for the first."`
 	Person  string        `json:"person" desc:"Who set the current revision."`
 	At      string        `json:"at" desc:"When, RFC 3339 in UTC."`
-	Changes []plan.Change `json:"changes" desc:"The planned changes."`
+	Changes []ChangeOut   `json:"changes" desc:"The planned changes."`
 	History []RevisionOut `json:"history,omitempty" desc:"Every revision, oldest first; set when asked for."`
 }
 

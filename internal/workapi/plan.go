@@ -35,11 +35,19 @@ func capabilities(repo string, env []string) []string {
 	return out
 }
 
-func planOut(d stateplan.Detail) client.PlanOut {
-	o := client.PlanOut{Pursuit: d.Pursuit, N: d.N, Replans: d.Replans, Reason: d.Reason, Person: d.Person, At: stamp(d.At), Changes: d.Changes}
-	if o.Changes == nil {
-		o.Changes = []plan.Change{}
+// changesOut copies a plan's changes into the client's wire type. A nil list
+// inside a change stays nil, and no changes give an empty list, so the JSON
+// is what plan.Change marshalled to.
+func changesOut(cs []plan.Change) []client.ChangeOut {
+	out := make([]client.ChangeOut, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, client.ChangeOut{Name: c.Name, Capability: c.Capability, What: c.What, Acceptance: c.Acceptance, MustNot: c.MustNot, After: c.After})
 	}
+	return out
+}
+
+func planOut(d stateplan.Detail) client.PlanOut {
+	o := client.PlanOut{Pursuit: d.Pursuit, N: d.N, Replans: d.Replans, Reason: d.Reason, Person: d.Person, At: stamp(d.At), Changes: changesOut(d.Changes)}
 	for _, r := range d.History {
 		o.History = append(o.History, client.RevisionOut{N: r.N, Reason: r.Reason, Person: r.Person, At: stamp(r.At), Changes: r.Changes})
 	}

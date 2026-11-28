@@ -19,7 +19,8 @@
 // once and passes them down. procAllowlist names each exception and why. It
 // also checks that a package taking the port vcs.Repo uses four or more of
 // its methods (tools/codecheck/repouse): one that uses fewer declares its own
-// small interface. repoAllowlist names each exception and why.
+// small interface. repoAllowlist names each exception and why. The public
+// client package shows no internal type (tools/codecheck/publicapi).
 package main
 
 import (
@@ -38,6 +39,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dphaener/physa/tools/codecheck/publicapi"
 	"github.com/dphaener/physa/tools/codecheck/repouse"
 )
 
@@ -129,6 +131,7 @@ const (
 	ruleRemoved  = "removed-packages"
 	ruleProcess  = "process-from-command"
 	ruleRepo     = "consumer-interfaces"
+	rulePublic   = "public-surface"
 )
 
 // repoAllowlist maps a package directory, relative to the module, to the
@@ -273,6 +276,15 @@ func scan(root string, budgets map[string]int) ([]Violation, int, error) {
 	}
 	for _, f := range found {
 		out = append(out, Violation{f.Dir, ruleRepo, f.Message})
+	}
+	if cf, ok := files["client"]; ok {
+		found, err := publicapi.Check(root, module, "client", cf)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, f := range found {
+			out = append(out, Violation{f.Dir, rulePublic, f.Message})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]

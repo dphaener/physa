@@ -1,0 +1,304 @@
+{
+ "plan.set": {
+  "Input": {
+   "type": "object",
+   "properties": {
+    "person": {
+     "type": "string",
+     "description": "Who sets the plan."
+    },
+    "plan": {
+     "type": "object",
+     "description": "The plan: {\"changes\":[...]}, each change with name, capability (one slug), what, acceptance, must_not and after."
+    },
+    "pursuit": {
+     "type": "string",
+     "description": "The pursuit the plan is for."
+    },
+    "reason": {
+     "type": "string",
+     "description": "Why the plan is revised: what the plan missed. Required from the second revision on."
+    },
+    "repo": {
+     "type": "string",
+     "description": "The repo, as an absolute path to it or to a directory inside it."
+    }
+   },
+   "required": [
+    "repo",
+    "pursuit",
+    "person",
+    "plan"
+   ],
+   "additionalProperties": false
+  },
+  "Output": {
+   "type": "object",
+   "properties": {
+    "at": {
+     "type": "string",
+     "description": "When, RFC 3339 in UTC."
+    },
+    "changes": {
+     "type": "array",
+     "description": "The planned changes.",
+     "items": {
+      "type": "object",
+      "properties": {
+       "acceptance": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "after": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "capability": {
+        "type": "string"
+       },
+       "must_not": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "name": {
+        "type": "string"
+       },
+       "what": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "name",
+       "capability",
+       "what",
+       "acceptance",
+       "must_not",
+       "after"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "history": {
+     "type": "array",
+     "description": "Every revision, oldest first; set when asked for.",
+     "items": {
+      "type": "object",
+      "properties": {
+       "at": {
+        "type": "string",
+        "description": "When, RFC 3339 in UTC."
+       },
+       "changes": {
+        "type": "array",
+        "description": "The names of its changes.",
+        "items": {
+         "type": "string"
+        }
+       },
+       "n": {
+        "type": "integer",
+        "description": "The revision's number, from 1."
+       },
+       "person": {
+        "type": "string",
+        "description": "Who set it."
+       },
+       "reason": {
+        "type": "string",
+        "description": "Why it was revised; empty for the first."
+       }
+      },
+      "required": [
+       "n",
+       "person",
+       "at",
+       "changes"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "n": {
+     "type": "integer",
+     "description": "The current revision's number."
+    },
+    "person": {
+     "type": "string",
+     "description": "Who set the current revision."
+    },
+    "pursuit": {
+     "type": "string",
+     "description": "The pursuit."
+    },
+    "reason": {
+     "type": "string",
+     "description": "Why the current revision was made; empty for the first."
+    },
+    "replans": {
+     "type": "integer",
+     "description": "How many times the plan was revised after the first."
+    }
+   },
+   "required": [
+    "pursuit",
+    "n",
+    "replans",
+    "person",
+    "at",
+    "changes"
+   ],
+   "additionalProperties": false
+  }
+ },
+ "plan.show": {
+  "Input": {
+   "type": "object",
+   "properties": {
+    "history": {
+     "type": "boolean",
+     "description": "Also return every revision, oldest first."
+    },
+    "pursuit": {
+     "type": "string",
+     "description": "The pursuit whose plan to show."
+    },
+    "repo": {
+     "type": "string",
+     "description": "The repo, as an absolute path to it or to a directory inside it."
+    }
+   },
+   "required": [
+    "repo",
+    "pursuit"
+   ],
+   "additionalProperties": false
+  },
+  "Output": {
+   "type": "object",
+   "properties": {
+    "at": {
+     "type": "string",
+     "description": "When, RFC 3339 in UTC."
+    },
+    "changes": {
+     "type": "array",
+     "description": "The planned changes.",
+     "items": {
+      "type": "object",
+      "properties": {
+       "acceptance": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "after": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "capability": {
+        "type": "string"
+       },
+       "must_not": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "name": {
+        "type": "string"
+       },
+       "what": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "name",
+       "capability",
+       "what",
+       "acceptance",
+       "must_not",
+       "after"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "history": {
+     "type": "array",
+     "description": "Every revision, oldest first; set when asked for.",
+     "items": {
+      "type": "object",
+      "properties": {
+       "at": {
+        "type": "string",
+        "description": "When, RFC 3339 in UTC."
+       },
+       "changes": {
+        "type": "array",
+        "description": "The names of its changes.",
+        "items": {
+         "type": "string"
+        }
+       },
+       "n": {
+        "type": "integer",
+        "description": "The revision's number, from 1."
+       },
+       "person": {
+        "type": "string",
+        "description": "Who set it."
+       },
+       "reason": {
+        "type": "string",
+        "description": "Why it was revised; empty for the first."
+       }
+      },
+      "required": [
+       "n",
+       "person",
+       "at",
+       "changes"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "n": {
+     "type": "integer",
+     "description": "The current revision's number."
+    },
+    "person": {
+     "type": "string",
+     "description": "Who set the current revision."
+    },
+    "pursuit": {
+     "type": "string",
+     "description": "The pursuit."
+    },
+    "reason": {
+     "type": "string",
+     "description": "Why the current revision was made; empty for the first."
+    },
+    "replans": {
+     "type": "integer",
+     "description": "How many times the plan was revised after the first."
+    }
+   },
+   "required": [
+    "pursuit",
+    "n",
+    "replans",
+    "person",
+    "at",
+    "changes"
+   ],
+   "additionalProperties": false
+  }
+ }
+}

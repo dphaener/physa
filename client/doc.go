@@ -2,5 +2,6 @@
 //
 // It imports nothing of the engine's store, forge or version control, so a
 // program built on it stays small. The engine's API is typed with these same
-// types, so a change to one is a change to the other.
+// types, so a change to one is a change to the other. It shows no type from
+// internal/ in its API: it carries its own wire types.
 package client

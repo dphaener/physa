@@ -421,6 +421,22 @@ func TestRepoFixtureReportsNarrowConsumers(t *testing.T) {
 	}
 }
 
+func TestPublicFixtureReportsInternalField(t *testing.T) {
+	found := false
+	for _, v := range mustCheck(t, "testdata/publicapi") {
+		if v.Dir != "client" || v.Rule != "public-surface" {
+			continue
+		}
+		t.Logf("%s: %s: %s", v.Dir, v.Rule, v.Message)
+		if strings.Contains(v.Message, "PlanOut.Changes") && strings.Contains(v.Message, "inner.T") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the exported field of an internal type is not reported")
+	}
+}
+
 func TestRepoOneMethodConsumerNamesFileLineAndMethod(t *testing.T) {
 	for _, v := range mustCheck(t, "testdata/repouse") {
 		if v.Dir != "internal/oneparam" {

@@ -22,7 +22,7 @@ import (
 // it printed, 1 when the breaker stopped the session, 2 on failure.
 func (d deps) learnMap(ctx context.Context, dir string, o learnbranch.Flags, stdout, stderr io.Writer) int {
 	session := propose.Session{Agent: func() (adapter.Adapter, error) { return d.agentFor(o.Agent) }, Appetite: o.Appetite,
-		Progress: stderr, Check: propose.Options{OpenRepo: d.openRepo, PRExists: d.prResolver(dir)}}
+		Progress: stderr, Check: propose.Options{OpenRepo: d.mapRepo, PRExists: d.prResolver(dir)}}
 	if !o.Signals {
 		session.Person = person.ForRepo(ctx, d.proc(), dir, d.newForge(dir), stderr)
 	}

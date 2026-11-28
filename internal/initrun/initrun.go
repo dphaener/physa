@@ -238,8 +238,12 @@ func (r *run) areas(ctx context.Context) int {
 	if err != nil {
 		return failed(r.stderr, err)
 	}
+	tr, ok := repo.(vcs.Tracker)
+	if !ok {
+		return failed(r.stderr, errors.New("the repo cannot list its tracked files, so its areas cannot be found"))
+	}
 	from := r.meter.Count()
-	res, err := areas.Run(ctx, r.st, areas.Session{Agent: r.agent, Root: r.root, Repo: repo, Progress: r.stderr, Now: r.env.Now})
+	res, err := areas.Run(ctx, r.st, areas.Session{Agent: r.agent, Root: r.root, Repo: tr, Progress: r.stderr, Now: r.env.Now})
 	r.spent(ctx, "areas", from)
 	if err != nil {
 		return r.fail(ctx, interrupt.Nothing("the areas"), err)

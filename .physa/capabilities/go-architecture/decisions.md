@@ -20,10 +20,10 @@ Rejected:
 
 ### Version control, the forge and the agent adapter stay shared ports
 `shared-ports` · decided by dphaener, accepting a proposal · 2026-11-27 · from docs/research/go-architecture.md
-These three are each one shared interface with adapters beneath it, used by every consumer, instead of each consumer declaring its own. They are the exception to small interfaces declared by their users.
-Because: a port with adapters beneath it is a recognised school, Ben Johnson's, and it keeps the promise that nothing reads version control, the forge or an agent except through it.
+These three are each one shared interface with adapters beneath it: an adapter's constructor returns it, and the command builds it and passes it down. They are the exception to small interfaces declared by their users. A consumer still narrows what it takes: a package that calls three of version control's methods or fewer declares its own small interface of them, as internal/evidence does, and is handed the port; one that calls four or more may take the port whole. Codecheck enforces it (consumer-interfaces).
+Because: a port with adapters beneath it is a recognised school, Ben Johnson's, and it keeps the promise that nothing reads version control, the forge or an agent except through it. A consumer's own interface keeps its fakes small and opens no second way in.
 Rejected:
-- Each consumer declaring its own interface for these too: the promise of one way in would rest on every consumer's care.
+- Each consumer declaring its own interface in place of the port: the promise of one way in would rest on every consumer's care.
 - A root package of domain interfaces: it puts every contract in one package that everything imports.
 
 ### The map never imports the engine

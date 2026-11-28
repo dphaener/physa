@@ -18,7 +18,6 @@ import (
 	"github.com/dphaener/physa/internal/pathlint"
 	"github.com/dphaener/physa/internal/productpromise"
 	"github.com/dphaener/physa/internal/recovering"
-	"github.com/dphaener/physa/internal/vcs"
 )
 
 // readme is the scratch map's README, beside the capability, which the
@@ -40,7 +39,7 @@ type answer struct {
 type checker struct {
 	product, root string
 	prExists      func(context.Context, int) (bool, error)
-	openRepo      func(context.Context, string) (vcs.Repo, error)
+	openRepo      func(context.Context, string) (mapcheck.Repo, error)
 }
 
 // scratch writes a map holding one capability, its folder split from its
@@ -89,7 +88,7 @@ func (c checker) run(ctx context.Context, name, file, terms string) ([]mapfile.P
 	defer os.RemoveAll(dir)
 	o := mapcheck.Options{DocRoot: c.root, PRExists: c.prExists}
 	if c.openRepo != nil {
-		o.OpenRepo = func(ctx context.Context, _ string) (vcs.Repo, error) { return c.openRepo(ctx, c.root) }
+		o.OpenRepo = func(ctx context.Context, _ string) (mapcheck.Repo, error) { return c.openRepo(ctx, c.root) }
 	}
 	res, err := mapcheck.CheckWith(ctx, dir, o)
 	for _, p := range res.Problems {

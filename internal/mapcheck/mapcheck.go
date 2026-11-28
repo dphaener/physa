@@ -20,12 +20,17 @@ import (
 	"strings"
 
 	"github.com/dphaener/physa/internal/mapfile"
-	"github.com/dphaener/physa/internal/vcs"
 )
 
 const (
 	glossaryPath = ".physa/glossary.md"
 )
+
+// Repo is the smallest part of vcs.Repo that checking a map reads.
+type Repo interface {
+	HasChange(ctx context.Context, id string) bool
+	Partial(ctx context.Context) bool
+}
 
 // errNoVCS is why commit anchors are unresolved when no OpenRepo is set.
 var errNoVCS = errors.New("no version control")
@@ -61,7 +66,7 @@ type Options struct {
 	// OpenRepo opens the version control holding root. It is called once,
 	// when the first commit anchor is met. Nil leaves commit anchors
 	// unresolved: each is a problem.
-	OpenRepo func(ctx context.Context, root string) (vcs.Repo, error)
+	OpenRepo func(ctx context.Context, root string) (Repo, error)
 	// DocRoot is where `from <path>` anchors resolve; empty means root. A
 	// scratch copy of the map uses it to check against the real repo.
 	DocRoot string
@@ -147,8 +152,8 @@ type checker struct {
 	prKnown  map[int]bool                                   // resolved numbers
 	prNote   string
 
-	openRepo func(ctx context.Context, root string) (vcs.Repo, error)
-	repo     vcs.Repo // opened when the first commit anchor is met
+	openRepo func(ctx context.Context, root string) (Repo, error)
+	repo     Repo // opened when the first commit anchor is met
 	repoErr  error
 	repoOpen bool
 }

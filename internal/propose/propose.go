@@ -16,7 +16,6 @@ import (
 	"github.com/dphaener/physa/internal/draft"
 	"github.com/dphaener/physa/internal/mapcheck"
 	"github.com/dphaener/physa/internal/mapfile"
-	"github.com/dphaener/physa/internal/vcs"
 )
 
 // The kinds of proposal, and the section each names: a kind file's word,
@@ -43,9 +42,10 @@ var entryKinds = map[string]mapfile.Kind{
 
 // Options carries what the map check cannot learn from the map's files.
 type Options struct {
-	// OpenRepo opens the version control holding the repo, for commit
-	// anchors. Nil leaves them unresolved, as in mapcheck.
-	OpenRepo func(ctx context.Context, root string) (vcs.Repo, error)
+	// OpenRepo opens the version control holding the repo, as the part
+	// mapcheck reads for commit anchors. Nil leaves them unresolved, as in
+	// mapcheck.
+	OpenRepo func(ctx context.Context, root string) (mapcheck.Repo, error)
 	// PRExists tells whether a PR with this number exists. Nil checks #N
 	// anchors for form only.
 	PRExists func(ctx context.Context, n int) (bool, error)
@@ -254,10 +254,10 @@ func once(o Options) Options {
 		var (
 			mu     sync.Mutex
 			opened bool
-			repo   vcs.Repo
+			repo   mapcheck.Repo
 			err    error
 		)
-		out.OpenRepo = func(ctx context.Context, root string) (vcs.Repo, error) {
+		out.OpenRepo = func(ctx context.Context, root string) (mapcheck.Repo, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			if !opened {

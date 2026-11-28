@@ -13,7 +13,6 @@ import (
 
 	"github.com/dphaener/physa/internal/mapfile"
 	"github.com/dphaener/physa/internal/mapfolder"
-	"github.com/dphaener/physa/internal/vcs"
 	"github.com/dphaener/physa/internal/vcs/git"
 )
 
@@ -83,7 +82,7 @@ func lineOf(t *testing.T, root, rel, prefix string) int {
 // check checks the map under root with the git adapter for commit anchors.
 func check(t *testing.T, root string) Result {
 	t.Helper()
-	r, err := CheckWith(t.Context(), root, Options{OpenRepo: func(_ context.Context, d string) (vcs.Repo, error) {
+	r, err := CheckWith(t.Context(), root, Options{OpenRepo: func(_ context.Context, d string) (Repo, error) {
 		return git.Open(context.Background(), d, gitEnv)
 	}})
 	if err != nil {
@@ -305,7 +304,7 @@ func TestCommitAnchorOpenerError(t *testing.T) {
 	cap := commitCap("1a2b3c4") + "\n### B\n`b` · from docs/d.md · 5e6f7a8\nBecause: y.\n"
 	root := newMap(t, "", cap)
 	calls := 0
-	open := func(context.Context, string) (vcs.Repo, error) {
+	open := func(context.Context, string) (Repo, error) {
 		calls++
 		return nil, errors.New("hg is not installed")
 	}
@@ -744,7 +743,7 @@ func TestFormOnlyLeavesCommitAnchorsUnresolved(t *testing.T) {
 		t.Fatalf("without the option: want one problem, got %v", r.Problems)
 	}
 	calls := 0
-	open := func(context.Context, string) (vcs.Repo, error) { calls++; return nil, errors.New("must not open") }
+	open := func(context.Context, string) (Repo, error) { calls++; return nil, errors.New("must not open") }
 	r := checkWith(t, root, Options{FormOnly: true, OpenRepo: open})
 	if len(r.Problems) != 0 || calls != 0 {
 		t.Errorf("want no problem and no repo opened, got %v after %d opens", r.Problems, calls)

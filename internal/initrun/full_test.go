@@ -285,7 +285,7 @@ func checkTree(t *testing.T, dir, ref string) {
 	t.Helper()
 	clone := t.TempDir()
 	gitIn(t, clone, "clone", "-q", "--branch", ref, dir, ".")
-	res, err := mapcheck.CheckWith(t.Context(), clone, mapcheck.Options{OpenRepo: func(_ context.Context, d string) (vcs.Repo, error) {
+	res, err := mapcheck.CheckWith(t.Context(), clone, mapcheck.Options{OpenRepo: func(_ context.Context, d string) (mapcheck.Repo, error) {
 		return git.Open(context.Background(), d, gitEnv)
 	}})
 	if err != nil || len(res.Problems) > 0 {

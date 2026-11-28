@@ -717,7 +717,7 @@ func TestCommitAnchorsResolveAgainstTheRepoAtRoot(t *testing.T) {
 	h := newHarness(t, map[string][]step{"export": {{text: reply(file, "")}, {text: reply(file, "")}, {text: reply(file, "")}}})
 	h.session.Only = []string{"export"}
 	var opened []string
-	h.session.OpenRepo = func(_ context.Context, dir string) (vcs.Repo, error) {
+	h.session.OpenRepo = func(_ context.Context, dir string) (mapcheck.Repo, error) {
 		opened = append(opened, dir)
 		return fakeRepo{}, nil
 	}

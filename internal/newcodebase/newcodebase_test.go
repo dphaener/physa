@@ -11,7 +11,6 @@ import (
 	"github.com/dphaener/physa/internal/initbranch"
 	"github.com/dphaener/physa/internal/mapcheck"
 	"github.com/dphaener/physa/internal/store"
-	"github.com/dphaener/physa/internal/vcs"
 	"github.com/dphaener/physa/internal/vcs/git"
 )
 
@@ -238,7 +237,7 @@ func TestNewCodebaseWritesAValidProductFolder(t *testing.T) {
 	}
 	tree := filepath.Join(t.TempDir(), "tree")
 	gitIn(t, dir, "worktree", "add", "-q", "--detach", tree, initbranch.Branch)
-	res, err := mapcheck.CheckWith(t.Context(), tree, mapcheck.Options{OpenRepo: func(_ context.Context, d string) (vcs.Repo, error) {
+	res, err := mapcheck.CheckWith(t.Context(), tree, mapcheck.Options{OpenRepo: func(_ context.Context, d string) (mapcheck.Repo, error) {
 		return git.Open(context.Background(), d, gitEnv)
 	}})
 	if err != nil || len(res.Problems) > 0 || res.Capabilities != 0 {

@@ -18,6 +18,7 @@ import (
 	"github.com/dphaener/physa/internal/productpromise"
 	"github.com/dphaener/physa/internal/sourceset"
 	"github.com/dphaener/physa/internal/store"
+	"github.com/dphaener/physa/internal/vcs"
 	"github.com/dphaener/physa/internal/vcs/git"
 )
 
@@ -167,7 +168,7 @@ func setup(t *testing.T, dir string, f *fakeAgent) (*initrecord.Store, Session) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return initrecord.Of(st), Session{Agent: func() (adapter.Adapter, error) { return f, nil }, Root: dir, Repo: repo,
+	return initrecord.Of(st), Session{Agent: func() (adapter.Adapter, error) { return f, nil }, Root: dir, Repo: repo.(vcs.Tracker),
 		Now: func() time.Time { return time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC) }}
 }
 

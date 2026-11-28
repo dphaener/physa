@@ -8,6 +8,7 @@ import (
 	"github.com/dphaener/physa/internal/initcost"
 	"github.com/dphaener/physa/internal/initreport"
 	"github.com/dphaener/physa/internal/interrupt"
+	"github.com/dphaener/physa/internal/mapcheck"
 	"github.com/dphaener/physa/internal/newcodebase"
 	"github.com/dphaener/physa/internal/preflight"
 	"github.com/dphaener/physa/internal/recovery"
@@ -78,7 +79,10 @@ func (r *run) full(ctx context.Context) int {
 // recoverySession is how recovering runs: on the capabilities of only (none
 // means all), from the repo at root.
 func (r *run) recoverySession(only []string) recovery.Session {
-	s := recovery.Session{Agent: r.agent, Only: only, Root: r.root, OpenRepo: r.env.Repo, Progress: r.stderr, Now: r.env.Now}
+	s := recovery.Session{Agent: r.agent, Only: only, Root: r.root, Progress: r.stderr, Now: r.env.Now}
+	if r.env.Repo != nil {
+		s.OpenRepo = func(ctx context.Context, dir string) (mapcheck.Repo, error) { return r.env.Repo(ctx, dir) }
+	}
 	if r.env.PRExists != nil {
 		s.PRExists = r.env.PRExists(r.env.Proc.Dir)
 	}

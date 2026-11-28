@@ -385,3 +385,62 @@ func TestProcessAllowlistReasonsAreLasting(t *testing.T) {
 		}
 	}
 }
+
+func TestRepoFixtureReportsNarrowConsumers(t *testing.T) {
+	vs := mustCheck(t, "testdata/repouse")
+	want := []string{
+		"internal/aliased consumer-interfaces",
+		"internal/embed consumer-interfaces",
+		"internal/forward consumer-interfaces",
+		"internal/keyed consumer-interfaces",
+		"internal/oneparam consumer-interfaces",
+		"internal/passsmall consumer-interfaces",
+		"internal/reused consumer-interfaces",
+		"internal/twofield consumer-interfaces",
+		"internal/untold consumer-interfaces",
+	}
+	if got := rules(vs); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	const tail = "; declare an interface of those methods in this package and take that instead"
+	msgs := map[string]string{
+		"internal/aliased":   "aliased.go:7 takes vcs.Repo and uses 1 of its 6 methods (HasChange)" + tail,
+		"internal/embed":     "embed.go:8 takes vcs.Repo and uses 0 of its 6 methods" + tail + "; the rule cannot tell what embed.go:8 does with it, and counts nothing there",
+		"internal/forward":   "forward.go:12 takes vcs.Repo and uses 2 of its 6 methods (HasChange, Partial)" + tail,
+		"internal/keyed":     "keyed.go:10 takes vcs.Repo and uses 2 of its 6 methods (HasChange, Partial)" + tail,
+		"internal/oneparam":  "oneparam.go:7 takes vcs.Repo and uses 1 of its 6 methods (Partial)" + tail,
+		"internal/passsmall": "passsmall.go:10 takes vcs.Repo and uses 2 of its 6 methods (HasChange, Partial)" + tail,
+		"internal/reused":    "reused.go:13 takes vcs.Repo and uses 3 of its 6 methods (Changes, Files, Latest)" + tail,
+		"internal/twofield":  "twofield.go:8 takes vcs.Repo and uses 2 of its 6 methods (HasChange, Partial)" + tail,
+		"internal/untold":    "untold.go:10 takes vcs.Repo and uses 0 of its 6 methods" + tail + "; the rule cannot tell what untold.go:11 does with it, and counts nothing there",
+	}
+	for _, v := range vs {
+		if v.Message != msgs[v.Dir] {
+			t.Errorf("%s:\n got %q\nwant %q", v.Dir, v.Message, msgs[v.Dir])
+		}
+	}
+}
+
+func TestRepoOneMethodConsumerNamesFileLineAndMethod(t *testing.T) {
+	for _, v := range mustCheck(t, "testdata/repouse") {
+		if v.Dir != "internal/oneparam" {
+			continue
+		}
+		for _, s := range []string{"oneparam.go:7", "1 of its 6 methods", "(Partial)", "declare an interface"} {
+			if !strings.Contains(v.Message, s) {
+				t.Errorf("want %q in %q", s, v.Message)
+			}
+		}
+		t.Logf("reported: %s: %s: %s", v.Dir, v.Rule, v.Message)
+		return
+	}
+	t.Fatal("the package that takes vcs.Repo for one method is not reported")
+}
+
+func TestRepoAllowlistReasonsAreLasting(t *testing.T) {
+	for dir, reason := range repoAllowlist {
+		if strings.TrimSpace(reason) == "" || strings.HasPrefix(reason, "temporary:") {
+			t.Errorf("%s: reason %q must say why the package keeps vcs.Repo, and not be temporary", dir, reason)
+		}
+	}
+}

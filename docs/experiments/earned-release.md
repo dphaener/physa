@@ -29,17 +29,17 @@ An app evaluates `POST /ofrep/v1/evaluate/flags/<idea>` with `{"context": {"targ
 
 ## The rule
 
-The ladder is dark, internal, 5%, 25%, 50%, everyone. A person's bucket is a hash of the idea and the person, so someone who sees an idea keeps seeing it as it widens.
+The ladder is dark, internal, 5%, 25%, 50%, 95%, everyone. The 95% rung is there so the largest step, from half of everyone, is still watched against people without the idea at the same time; the last step adds only the 5% left. A person's bucket is a hash of the idea and the person, so someone who sees an idea keeps seeing it as it widens.
 
-**Who is compared with whom.** From 5% to 50%, people with the idea on against people with it off over the same time at that rung, internal people left out of both sides, since they're always on. At internal, the team with it on against the same team while it was dark. At everyone no one has it off, so the comparison is the 50% rung's off group, and the output says so.
+**Who is compared with whom.** From 5% to 95%, people with the idea on against people with it off over the same time at that rung, internal people left out of both sides, since they're always on. At internal, the team with it on against the same team while it was dark. At everyone no one has it off, so the comparison is the 95% rung's off group, and the output says so.
 
 **Two guardrails that fail in opposite directions.** Errors must not rise, and completed work must not fall. A trip needs at least 20 exposures on each side, and for errors at least 3 errors. It also needs the idea's rate past the baseline's plus the margin (two points by default) by 2.33 standard errors. That is a two-proportion test on adjusted rates, one-sided at 99% rather than 95%, because the server looks again after every report. A trip turns the idea dark at once, records why, and starts its counts afresh, and the server never widens a fallen idea by itself.
 
 **Earning a rung** takes, on each side, the rung's bar in distinct people (100, or 5 for the internal rung) and at least 100 exposures, so the guardrails have had a fair chance first. It also takes the rung's least time (an hour by default), errors within the margin, and completions no more than the margin short. Silence isn't evidence: a baseline with no completions earns nothing. The dark rung is earned by its baseline alone.
 
-**People.** `--auto` lets the server widen by itself whenever a rung is earned, everyone included: the last step is judged at 50%, where the comparison is as strong as the ladder gets. Without it, a person's `widen` moves one rung, refusing unless the evidence has earned it. A person's `widen` is also the only way a fallen idea climbs again. Every move is kept with who made it and why: a person, an agent for a person, the evidence, or the guardrail.
+**People.** `--auto` lets the server widen by itself whenever a rung is earned, everyone included, by way of 95%. Without it, a person's `widen` moves one rung, refusing unless the evidence has earned it. A person's `widen` is also the only way a fallen idea climbs again. Every move is kept with who made it and why: a person, an agent for a person, the evidence, or the guardrail.
 
-What "earned" means is printed with every status: no excess errors and no fewer completions across that many people. Quieter failures, such as wrong answers that still complete, go unseen.
+What "earned" means is printed with every status: no excess errors and no fewer completions across that many people, and the smallest rise in errors those counts could have caught. Earning is its own test, not the absence of a trip: the idea's own rates must sit within the margin. Quieter failures, such as wrong answers that still complete, go unseen. A flag that keeps not earning says why in words, so a stuck idea doesn't look merely slow. Each status also says how many times the idea has gone dark before.
 
 ## What building it found
 
@@ -47,7 +47,7 @@ The tests found three flaws in the first draft. Each is a reason the rule is the
 
 - **One error tripped a good idea.** At 20 exposures a single error reads as five points. A floor of 3 errors and a test that weighs the sample fixed it.
 - **A rung earned on 5 exposures,** before the guardrail could have judged anything. Earning now waits for 100 exposures on each side.
-- **Completions lag exposures.** Against a baseline that has settled, a fresh rung always looks short, and a healthy idea was rolled back from internal for it. So the completions trip needs a baseline from the same time, from 5% to 50%. At internal a shortfall still earns nothing, so a quiet failure stays with the team.
+- **Completions lag exposures.** Against a baseline that has settled, a fresh rung always looks short, and a healthy idea was rolled back from internal for it. So the completions trip needs a baseline from the same time, from 5% to 95%. At internal a shortfall still earns nothing, so a quiet failure stays with the team.
 
 ## Plato's review, paraphrased
 
@@ -82,6 +82,7 @@ His test came first: see it refuse and roll back before trusting it. The three s
 
 The owner left this to the two of us, so these are ours.
 
-- **The server may widen all the way to everyone.** Plato suggested stopping one rung short without a person. Myxo chose otherwise: the step to everyone is judged at 50%, against half the traffic over the same time, the strongest evidence on the ladder, and a person adds judgment there no more than at any other rung. A team that wants a person at the last step leaves `--auto` off.
-- **Rollbacks stay in the release server's records, not the engine's evidence,** for now. Linking them is the next step past simplest.
-- **The internal rung's bar is 5 people by default,** since a team is few, and a team can set it with `--internal-bar`.
+- **The server may widen all the way to everyone, through 95%.** Plato first suggested stopping one rung short of everyone without a person. Myxo argued that the step is judged on the strongest evidence the ladder has. Plato found the hole in that: the step to everyone is the largest and removes the off group, so the best evidence comes before it and the weakest check after. The 95% rung closes it. The big step is watched against a same-time off group, and the last one is small. A team that wants a person at any step leaves `--auto` off.
+- **Rollbacks stay in the release server's records, not the engine's evidence,** for now. A re-armed idea's status shows how many times it went dark, but earning doesn't yet weigh it: an idea that failed three times earns like a new one. That is the first link past simplest.
+- **The internal rung is a smoke test of the team, not a comparison with the public:** 5 distinct people by default (`--internal-bar`) and 100 exposures on each side, judged against the same team while dark. The first comparison with real users is at 5%.
+- **The demo's silent failure** reached 5% honestly: in the demo it fails only for people outside the team, so the team's rung saw nothing wrong, and the 5% rung caught it on completions. A failure that hits the team too stays at internal, since a completions shortfall there earns nothing.

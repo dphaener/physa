@@ -185,9 +185,9 @@ func (s *Store) Count(ctx context.Context, f Flag, t Tally) error {
 }
 
 // Evidence reads what Judge needs for f, as Evidence says: at dark and
-// internal, internal people against themselves while dark; from 5% to 50%,
+// internal, internal people against themselves while dark; from 5% to 95%,
 // everyone else with it on against with it off at this rung; at everyone,
-// against the 50% rung's off group.
+// against the 95% rung's off group.
 func (s *Store) Evidence(ctx context.Context, f Flag) (Evidence, error) {
 	e := Evidence{Since: s.now().Sub(f.Changed)}
 	var err error
@@ -206,7 +206,7 @@ func (s *Store) Evidence(ctx context.Context, f Flag) (Evidence, error) {
 		e.Historic = true
 		e.On, err = s.sum(ctx, `key = ? AND epoch = ? AND rung = ? AND value = 1 AND internal = 0`, f.Key, f.Epoch, Everyone)
 		if err == nil {
-			e.Baseline, err = s.sum(ctx, `key = ? AND epoch = ? AND rung = ? AND value = 0 AND internal = 0`, f.Key, f.Epoch, Fifty)
+			e.Baseline, err = s.sum(ctx, `key = ? AND epoch = ? AND rung = ? AND value = 0 AND internal = 0`, f.Key, f.Epoch, NinetyFive)
 		}
 	}
 	return e, err

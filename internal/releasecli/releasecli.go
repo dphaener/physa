@@ -39,7 +39,7 @@ const DefaultServer = "http://127.0.0.1:7533"
 // Command returns the release group for the process st.
 func Command(st proc.State) *cobra.Command {
 	return command.New("release",
-		"Earned release, as an experiment: an idea's code lands dark behind a flag, widens a rung at a time (dark, internal, 5%, 25%, 50%, everyone) only when its evidence has earned it, and goes dark at once when its errors rise or its completed work falls against people without it. "+
+		"Earned release, as an experiment: an idea's code lands dark behind a flag, widens a rung at a time (dark, internal, 5%, 25%, 50%, 95%, everyone) only when its evidence has earned it, and goes dark at once when its errors rise or its completed work falls against people without it. "+
 			"serve runs the server apps evaluate flags on through OpenFeature's OFREP; the other commands reach it at --server or PHYSA_RELEASE_SERVER with the token in PHYSA_RELEASE_TOKEN.",
 		[]string{"physa release <serve|add|status|widen|off> [--help]"}, nil,
 		serveCommand(st), addCommand(st), statusCommand(st), widenCommand(st), offCommand(st))
@@ -298,6 +298,9 @@ func line(v releaseserve.View) string {
 	if v.Fallen {
 		s += " (went dark; a person widens it again)"
 	}
+	if v.Falls > 0 {
+		s += fmt.Sprintf(" [gone dark %d time(s)]", v.Falls)
+	}
 	return s
 }
 
@@ -315,7 +318,7 @@ func detail(v releaseserve.View) string {
 	case v.Rung == "dark" || v.Rung == "internal":
 		base = "internal people while dark"
 	case v.Historic:
-		base = "without it at 50%: no one is without it now"
+		base = "without it at 95%: no one is without it now"
 	}
 	fmt.Fprintf(&b, "  baseline  %s (%s)\n", group(v.Baseline), base)
 	b.WriteString("  earned means no excess errors and no fewer completions across that many people; quieter failures go unseen\n")

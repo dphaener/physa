@@ -15,6 +15,7 @@ type View struct {
 	Next        string     `json:"next,omitempty"`
 	Auto        bool       `json:"auto"`
 	Fallen      bool       `json:"fallen"`
+	Falls       int        `json:"falls"`
 	Bar         int        `json:"bar"`
 	InternalBar int        `json:"internalBar"`
 	Dwell       string     `json:"dwell"`
@@ -54,7 +55,7 @@ func (s *Server) view(ctx context.Context, f release.Flag, detail bool) (View, e
 		return View{}, err
 	}
 	v := release.Judge(f.Rung, f.Policy, e)
-	out := View{Key: f.Key, Rung: f.Rung.String(), Auto: f.Auto, Fallen: f.Fallen, Bar: f.Policy.Bar, InternalBar: f.Policy.InternalBar, Dwell: f.Policy.Dwell.String(), Historic: e.Historic, Margin: f.Policy.Margin,
+	out := View{Key: f.Key, Rung: f.Rung.String(), Auto: f.Auto, Fallen: f.Fallen, Falls: f.Epoch, Bar: f.Policy.Bar, InternalBar: f.Policy.InternalBar, Dwell: f.Policy.Dwell.String(), Historic: e.Historic, Margin: f.Policy.Margin,
 		On: counts(e.On), Baseline: counts(e.Baseline), Earned: v.Earned, Why: v.Why, Changed: f.Changed}
 	if next, ok := f.Rung.Next(); ok {
 		out.Next = next.String()

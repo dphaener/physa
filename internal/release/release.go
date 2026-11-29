@@ -26,13 +26,17 @@ const (
 	Five
 	TwentyFive
 	Fifty
+	NinetyFive
 	Everyone
 )
 
-var rungNames = []string{"dark", "internal", "5%", "25%", "50%", "everyone"}
+// The 95% rung keeps an off group for the largest step, from half of
+// everyone, so the tripwire still has people to compare with; the last step
+// adds only the 5% left.
+var rungNames = []string{"dark", "internal", "5%", "25%", "50%", "95%", "everyone"}
 
 // perTenThousand is the share of non-internal people each rung reaches.
-var perTenThousand = []uint32{0, 0, 500, 2500, 5000, 10000}
+var perTenThousand = []uint32{0, 0, 500, 2500, 5000, 9500, 10000}
 
 func (r Rung) String() string {
 	if r < Dark || r > Everyone {
@@ -107,6 +111,15 @@ func worse(k1, n1, k2, n2 int, margin float64) float64 {
 	return (p1 - p2 - margin) / se
 }
 
+// detectable is the smallest rise in error rate over the baseline that the
+// error guardrail would have tripped on with these counts: what "earned"
+// can honestly claim to have ruled out.
+func detectable(on, base Counts, margin float64) float64 {
+	p1 := float64(on.Errors+1) / float64(on.Exposures+2)
+	p2 := float64(base.Errors+1) / float64(base.Exposures+2)
+	return margin + TripZ*math.Sqrt(p1*(1-p1)/float64(on.Exposures+2)+p2*(1-p2)/float64(base.Exposures+2))
+}
+
 // TripZ is how many standard errors a guardrail needs: one-sided 99%, above
 // the usual 95% because the server looks again after every report, and each
 // look is another chance to cross by luck.
@@ -140,7 +153,7 @@ const (
 // the current rung since it began; Baseline is who it is judged against:
 // internal people during the dark period for the dark and internal rungs,
 // otherwise the people with it off over the same time, internal people left
-// out of both. At everyone no one has it off, so the baseline is the 50%
+// out of both. At everyone no one has it off, so the baseline is the 95%
 // rung's off group and Historic says so. Since is the time at this rung.
 type Evidence struct {
 	On, Baseline Counts
@@ -165,7 +178,7 @@ type Verdict struct {
 // TripMinimum exposures on each side, errors at least ErrorFloor and their
 // rate more than TripZ standard errors past the baseline's plus the margin,
 // or completions as far short of the baseline's minus the margin. The
-// completions trip needs a baseline from the same time, from 5% to 50%:
+// completions trip needs a baseline from the same time, from 5% to 95%:
 // completions arrive after exposures, so against a settled baseline a fresh
 // rung always looks short. At internal a shortfall still earns nothing, so a
 // quiet failure stays with the team.
@@ -220,8 +233,8 @@ func Judge(r Rung, p Policy, e Evidence) Verdict {
 	case on.SuccessRate() < base.SuccessRate()-p.Margin:
 		return Verdict{Why: fmt.Sprintf("completions at %s with it on against %s %s: short by more than the margin", pct(on.SuccessRate()), pct(base.SuccessRate()), against(e))}
 	}
-	return Verdict{Earned: true, Why: fmt.Sprintf("no excess errors (%s against %s) and no fewer completions (%s against %s) across %d people and %d exposures, %s",
-		pct(on.ErrorRate()), pct(base.ErrorRate()), pct(on.SuccessRate()), pct(base.SuccessRate()), on.Users, on.Exposures, against(e))}
+	return Verdict{Earned: true, Why: fmt.Sprintf("no excess errors (%s against %s) and no fewer completions (%s against %s) across %d people and %d exposures, %s; a rise in errors smaller than %s would not have shown",
+		pct(on.ErrorRate()), pct(base.ErrorRate()), pct(on.SuccessRate()), pct(base.SuccessRate()), on.Users, on.Exposures, against(e), pct(detectable(on, base, p.Margin)))}
 }
 
 // concurrent says the baseline is from the same time as the on group.

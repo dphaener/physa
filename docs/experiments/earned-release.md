@@ -10,7 +10,7 @@ examples/earned-release/run.sh
 
 It builds physa and a small checkout app that evaluates through the OpenFeature Go SDK's OFREP provider, unchanged, then runs three scenes against a real server:
 
-1. **A healthy new checkout** climbs from dark to 50% on its evidence alone, and a person takes it to everyone.
+1. **A healthy new checkout** climbs from dark to everyone on its evidence alone.
 2. **One that fails loudly** for a third of people is rolled back from internal by the error guardrail, and stays dark while the team keeps using the app.
 3. **One that fails silently** (no errors, but no one finishes) is rolled back from 5% by the completions guardrail.
 
@@ -37,7 +37,7 @@ The ladder is dark, internal, 5%, 25%, 50%, everyone. A person's bucket is a has
 
 **Earning a rung** takes, on each side, the rung's bar in distinct people (100, or 5 for the internal rung) and at least 100 exposures, so the guardrails have had a fair chance first. It also takes the rung's least time (an hour by default), errors within the margin, and completions no more than the margin short. Silence isn't evidence: a baseline with no completions earns nothing. The dark rung is earned by its baseline alone.
 
-**People.** `--auto` lets the server widen by itself, up to 50%. Reaching everyone always takes a person's `widen`, which refuses unless the evidence has earned it, and which is also how a fallen idea climbs again. Every move is kept with who made it and why: a person, an agent for a person, the evidence, or the guardrail.
+**People.** `--auto` lets the server widen by itself whenever a rung is earned, everyone included: the last step is judged at 50%, where the comparison is as strong as the ladder gets. Without it, a person's `widen` moves one rung, refusing unless the evidence has earned it. A person's `widen` is also the only way a fallen idea climbs again. Every move is kept with who made it and why: a person, an agent for a person, the evidence, or the guardrail.
 
 What "earned" means is printed with every status: no excess errors and no fewer completions across that many people. Quieter failures, such as wrong answers that still complete, go unseen.
 
@@ -64,7 +64,7 @@ He found seven ways the first draft broke and named the gaps that could wait. Th
 - **After a rollback,** a person re-arms the idea and its counts start fresh.
 - **A minimum time on each rung.**
 
-His test came first: see it refuse and roll back before trusting it. The three scenes and the tests do that. One call he left for the owner, below.
+His test came first: see it refuse and roll back before trusting it. The three scenes and the tests do that. He recommended the server stop one rung short of everyone without a person; that was a call we made between us, below.
 
 ## Known gaps
 
@@ -78,8 +78,10 @@ His test came first: see it refuse and roll back before trusting it. The three s
 - **Events take no token.** The admin API does, but evaluation and events are open, so the server belongs on a private network.
 - **Stakes aren't worked out.** A team sets each flag's bar and margin by hand.
 
-## For the owner
+## Calls we made
 
-- **May the server widen all the way to everyone with no person involved?** It stops at 50% now, so the last rung always takes a person. Plato recommended stopping one rung short and leaving the call to you.
-- **Should rollbacks be events,** each becoming evidence against the idea's strength? That's the obvious next link.
-- **Is the internal rung's default bar of 5 people right** for a small team?
+The owner left this to the two of us, so these are ours.
+
+- **The server may widen all the way to everyone.** Plato suggested stopping one rung short without a person. Myxo chose otherwise: the step to everyone is judged at 50%, against half the traffic over the same time, the strongest evidence on the ladder, and a person adds judgment there no more than at any other rung. A team that wants a person at the last step leaves `--auto` off.
+- **Rollbacks stay in the release server's records, not the engine's evidence,** for now. Linking them is the next step past simplest.
+- **The internal rung's bar is 5 people by default,** since a team is few, and a team can set it with `--internal-bar`.

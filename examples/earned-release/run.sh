@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Three scenes of earned release against a real server, with the checkout app
 # evaluating through OpenFeature's OFREP provider: a healthy idea that earns
-# its way to 50% and is taken to everyone by a person, one that fails loudly,
+# its way to everyone, one that fails loudly,
 # and one that fails silently. Run from the repo root: examples/earned-release/run.sh
 set -euo pipefail
 
@@ -29,8 +29,6 @@ team -flag new-checkout                     # dark: the team builds its baseline
 team -flag new-checkout                     # internal: the team uses it
 checkout -flag new-checkout -people 6000 -from 1000
 physa release status new-checkout
-echo "-- the server stops at 50%; a person takes it the rest of the way"
-physa release widen new-checkout | head -1
 
 echo
 echo "== 2. A new checkout that fails loudly for a third of people"

@@ -104,7 +104,7 @@ func addCommand(st proc.State) *cobra.Command {
 	return command.Declare(command.New("add",
 		"Give an idea a flag. It lands dark: the idea's code is in production and reaches no one. --bar is the distinct people each rung needs, with the idea on and off, before it may widen (100 by default; set it higher where a mistake costs more), "+
 			"--internal-bar the same for the internal rung (5), --margin how far its error and completion rates may run worse than without it (0.02, two points), --dwell the least time on each rung (1h), "+
-			"and --auto lets the server widen it by itself when earned, up to 50%: reaching everyone always takes a person.",
+			"and --auto lets the server widen it by itself whenever it has earned the next rung.",
 		[]string{"physa release add <idea> [--bar N] [--internal-bar N] [--margin F] [--dwell D] [--auto] [--server <url>] [--json]"},
 		func(_ context.Context, args []string, stdout, stderr io.Writer) int {
 			if len(args) != 1 {
@@ -290,8 +290,6 @@ func line(v releaseserve.View) string {
 	switch {
 	case v.Next == "":
 		s += " " + v.Why
-	case v.Earned && v.Next == "everyone":
-		s += fmt.Sprintf(" earned everyone, which takes a person: %s", v.Why)
 	case v.Earned:
 		s += fmt.Sprintf(" earned %s: %s", v.Next, v.Why)
 	default:
@@ -308,7 +306,7 @@ func detail(v releaseserve.View) string {
 	b.WriteString(line(v) + "\n")
 	auto := "a person widens it"
 	if v.Auto {
-		auto = "the server widens it when earned, up to 50%"
+		auto = "the server widens it when earned"
 	}
 	fmt.Fprintf(&b, "  policy    %d people a rung (%d internal), at least %s a rung, margin %.1f points; %s\n", v.Bar, v.InternalBar, v.Dwell, v.Margin*100, auto)
 	fmt.Fprintf(&b, "  on        %s\n", group(v.On))

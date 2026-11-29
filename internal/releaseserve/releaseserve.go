@@ -5,8 +5,7 @@
 // and the same context they evaluated with. Each evaluation counts as an
 // exposure. After every exposure and event the server judges the flag: a
 // tripped guardrail turns it dark at once, and a flag set to widen by itself
-// climbs a rung when it has earned it, up to 50%; reaching everyone takes a
-// person. People manage flags through the
+// climbs a rung when it has earned it. People manage flags through the
 // admin API under /v1/flags, which needs the server's token.
 package releaseserve
 
@@ -182,9 +181,8 @@ func (s *Server) event(w http.ResponseWriter, r *http.Request) {
 }
 
 // settle judges f after a count: it rolls f back when a guardrail trips, and
-// widens it when it is set to widen by itself, has earned it, hasn't fallen
-// since a person last widened it, and the next rung isn't everyone. Called
-// with s.mu held.
+// widens it when it is set to widen by itself, has earned it, and hasn't
+// fallen since a person last widened it. Called with s.mu held.
 func (s *Server) settle(ctx context.Context, f release.Flag) {
 	e, err := s.store.Evidence(ctx, f)
 	if err != nil {
@@ -197,9 +195,6 @@ func (s *Server) settle(ctx context.Context, f release.Flag) {
 		s.move(ctx, f, release.Move{Kind: release.RolledBack, From: f.Rung, To: release.Dark, By: "guardrail", Why: v.Why})
 	case v.Earned && f.Auto && !f.Fallen:
 		next, _ := f.Rung.Next()
-		if next == release.Everyone {
-			return
-		}
 		s.move(ctx, f, release.Move{Kind: release.Widened, From: f.Rung, To: next, By: "evidence", Why: v.Why})
 	}
 }

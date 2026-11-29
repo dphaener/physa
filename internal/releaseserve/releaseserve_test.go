@@ -134,8 +134,7 @@ func TestOFREP(t *testing.T) {
 	}
 }
 
-// A good idea set to widen by itself climbs to 50% on evidence alone, and
-// a person takes it to everyone.
+// A good idea set to widen by itself climbs to everyone on evidence alone.
 func TestGoodIdeaEarnsItsWay(t *testing.T) {
 	t.Parallel()
 	if raceEnabled {
@@ -152,12 +151,9 @@ func TestGoodIdeaEarnsItsWay(t *testing.T) {
 		t.Fatalf("after the team: %s", r)
 	}
 	h.traffic("checkout", 1000, 6000, false, healthy, healthy)
-	if r := h.rung("checkout"); r != "50%" {
+	if r := h.rung("checkout"); r != "everyone" {
 		_, v := h.do(http.MethodGet, "/v1/flags/checkout", "tok", nil)
-		t.Fatalf("after good traffic: %s, want 50%%, since the server stops short of everyone; moves %v", r, v["moves"])
-	}
-	if code, res := h.do(http.MethodPost, "/v1/flags/checkout/widen", "tok", ByIn{By: "dana"}); code != http.StatusOK || res["rung"] != "everyone" {
-		t.Fatalf("a person's widen to everyone: %d %v", code, res)
+		t.Fatalf("after good traffic: %s, want everyone; moves %v", r, v["moves"])
 	}
 }
 

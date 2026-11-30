@@ -596,8 +596,10 @@ func TestNewCodebaseWithoutAnswers(t *testing.T) {
 	onlyDiscovered(t, a)
 }
 
+// TestFullHooksKeepsOtherHooks stays serial: it writes an executable hook
+// that git may run, and running a file just written while parallel tests
+// fork fails now and then with "text file busy" (golang/go#22315).
 func TestFullHooksKeepsOtherHooks(t *testing.T) {
-	t.Parallel()
 	dir, _ := remoteRepo(t)
 	pre := filepath.Join(dir, ".git", "hooks", "pre-commit")
 	if err := os.WriteFile(pre, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {

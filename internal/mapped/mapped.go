@@ -6,10 +6,10 @@ package mapped
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/dphaener/physa/internal/initbranch"
 	"github.com/dphaener/physa/internal/mapfolder"
@@ -20,7 +20,8 @@ import (
 // anything is spent, when the default branch already holds a map in either
 // layout (mapfolder.Products), naming the file found. With no default
 // branch to be found it checks the working tree at dir instead, and leaves
-// a missing default branch for --write to report.
+// a missing default branch for --write to report. The refusal wraps
+// initbranch.ErrMapped.
 func Refuse(ctx context.Context, dir string, open func(ctx context.Context, dir string) (vcs.Writer, error)) error {
 	w, err := open(ctx, dir)
 	if err != nil {
@@ -31,7 +32,7 @@ func Refuse(ctx context.Context, dir string, open func(ctx context.Context, dir 
 	}
 	for _, p := range mapfolder.Products {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p))); err == nil {
-			return fmt.Errorf("the repo already has a map (%s in the working tree); init only starts a map, and learning keeps an existing one current: run physa map learn", p)
+			return fmt.Errorf("%w (%s in the working tree); init only starts a map, and learning keeps an existing one current: run physa map learn", initbranch.ErrMapped, p)
 		}
 	}
 	return nil
@@ -44,7 +45,7 @@ func DiscoveryOff(ctx context.Context, dir string, open func(ctx context.Context
 	switch err := Refuse(ctx, dir, open); {
 	case err == nil:
 		return ""
-	case strings.Contains(err.Error(), "already has a map"):
+	case errors.Is(err, initbranch.ErrMapped):
 		return "discovery not started: the repo has a map"
 	default:
 		return "discovery not started: could not tell whether the repo has a map: " + err.Error()

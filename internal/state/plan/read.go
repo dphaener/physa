@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/dphaener/physa/internal/plan"
 	"github.com/dphaener/physa/internal/state"
 	"github.com/dphaener/physa/internal/state/work"
+	"github.com/dphaener/physa/internal/store"
 )
 
 // Reads run as commands that write nothing, as work's do, except Current,
@@ -144,7 +144,7 @@ func Current(db *sql.DB, session string) (slug, change string, err error) {
 	}
 	err = db.QueryRow(`SELECT pu.slug, c.name FROM session_changes s JOIN changes c ON c.id = s.change_id
 		JOIN pursuits pu ON pu.id = c.pursuit_id WHERE s.session = ? AND c.planned = 1`, session).Scan(&slug, &change)
-	if errors.Is(err, sql.ErrNoRows) || (err != nil && strings.Contains(err.Error(), "no such table")) {
+	if errors.Is(err, sql.ErrNoRows) || store.NoSuchTable(err) {
 		return "", "", nil
 	}
 	return slug, change, err

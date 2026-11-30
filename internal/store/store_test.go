@@ -187,7 +187,7 @@ func TestMigration21DropsTheStoredProposal(t *testing.T) {
 	}
 	var n int
 	err = s.db.QueryRow("SELECT count(*) FROM init_proposal").Scan(&n)
-	if err == nil || !strings.Contains(err.Error(), "no such table") {
+	if !NoSuchTable(err) {
 		t.Errorf("querying init_proposal = %v; want no such table", err)
 	}
 	t.Logf("init_proposal after the migration: %v", err)

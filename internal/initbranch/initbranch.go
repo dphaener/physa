@@ -326,9 +326,14 @@ func read(ctx context.Context, w vcs.Writer, push bool) (state, error) {
 	return st, nil
 }
 
-// HasMap returns an error naming the file found and saying how to proceed
-// when the default branch holds either of mapfolder.Products, else nil. Files
-// lists only blobs directly under a directory, so each one's is listed.
+// ErrMapped is the error init refuses with when the repo already holds a
+// map, matched with errors.Is.
+var ErrMapped = errors.New("the repo already has a map")
+
+// HasMap returns an error wrapping ErrMapped, naming the file found and
+// saying how to proceed, when the default branch holds either of
+// mapfolder.Products, else nil. Files lists only blobs directly under a
+// directory, so each one's is listed.
 func HasMap(ctx context.Context, w vcs.Writer) error {
 	def, err := w.DefaultBranch(ctx)
 	if err != nil {
@@ -340,7 +345,7 @@ func HasMap(ctx context.Context, w vcs.Writer) error {
 			return err
 		}
 		if slices.ContainsFunc(files, func(f string) bool { return path.Base(f) == path.Base(p) }) {
-			return fmt.Errorf("the repo already has a map (%s on %s); init only starts a map, and learning keeps an existing one current: run physa map learn", p, def)
+			return fmt.Errorf("%w (%s on %s); init only starts a map, and learning keeps an existing one current: run physa map learn", ErrMapped, p, def)
 		}
 	}
 	return nil

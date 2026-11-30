@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/dphaener/physa/internal/mapfile"
 	"github.com/dphaener/physa/internal/mapfolder"
@@ -543,7 +542,7 @@ func TestWriteBareSlice(t *testing.T) {
 	}
 }
 
-func put(t *testing.T, root, rel, text string) {
+func put(t testing.TB, root, rel, text string) {
 	t.Helper()
 	p := filepath.Join(root, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -556,7 +555,7 @@ func put(t *testing.T, root, rel, text string) {
 
 // putFolder writes one capability or the product, given as a single text, as
 // the folder the map reads.
-func putFolder(t *testing.T, root, dir, text string) {
+func putFolder(t testing.TB, root, dir, text string) {
 	t.Helper()
 	f, err := mapfolder.Split(text)
 	if err != nil {
@@ -668,25 +667,26 @@ func glossary() string {
 	return b.String()
 }
 
-// TestLatency times the whole path physa map slice runs, reading the map
-// with the check, building and writing, on a generated map of 100
-// capabilities. Every case is warmed once, then seven rounds run each case
-// once in turn, so a burst of load on a busy machine lands on one run of
-// every case rather than on all of one case's runs. Each run starts from a
-// collected heap, as a fresh physa process does. The median of a case's
-// seven runs must be under 50 ms.
-func TestLatency(t *testing.T) {
-	if raceEnabled {
-		t.Skip("latency budgets don't hold under -race")
-	}
-	root := t.TempDir()
-	put(t, root, "docs/vision.md", "# Vision\n")
-	put(t, root, ".physa/README.md", "# Map\n\nRead the product first.\n")
-	put(t, root, ".physa/glossary.md", glossary())
-	putFolder(t, root, ".physa/product", "---\npromise: Teams ship with confidence.\n---\n\n# Mini\n\n## Rules\n\n### Never log emails\n`no-emails` · from docs/vision.md\nNever log customer emails.\nBecause: customers trust us.\n")
+// latencyCase is one request the latency benchmark times and the plain test
+// checks for output.
+type latencyCase struct {
+	name string
+	req  Request
+	want int // bytes written at least
+}
+
+// generatedMap writes a map of 100 capabilities and returns its root with the
+// four cases that run on it.
+func generatedMap(tb testing.TB) (string, []latencyCase) {
+	tb.Helper()
+	root := tb.TempDir()
+	put(tb, root, "docs/vision.md", "# Vision\n")
+	put(tb, root, ".physa/README.md", "# Map\n\nRead the product first.\n")
+	put(tb, root, ".physa/glossary.md", glossary())
+	putFolder(tb, root, ".physa/product", "---\npromise: Teams ship with confidence.\n---\n\n# Mini\n\n## Rules\n\n### Never log emails\n`no-emails` · from docs/vision.md\nNever log customer emails.\nBecause: customers trust us.\n")
 	var all []string
 	for n := 1; n <= 100; n++ {
-		putFolder(t, root, fmt.Sprintf(".physa/capabilities/cap-%03d", n), capability(n))
+		putFolder(tb, root, fmt.Sprintf(".physa/capabilities/cap-%03d", n), capability(n))
 		all = append(all, fmt.Sprintf("cap-%03d", n))
 	}
 	var ten []string
@@ -694,50 +694,62 @@ func TestLatency(t *testing.T) {
 		ten = append(ten, fmt.Sprintf("cap-%03d-decision-%d", n*10-3, n%3+1))
 	}
 	ten[9] = "no-emails"
-	cases := []struct {
-		name string
-		req  Request
-		want int // bytes written at least
-	}{
+	return root, []latencyCase{
 		{"three", Request{Capabilities: []string{"cap-007", "cap-042", "cap-099"}}, 1000},
 		{"all", Request{Capabilities: all}, 50000},
-		{"all --with all", Request{Capabilities: all, WithDecisions: true, WithQuestions: true}, 100000},
-		{"--entry 10", Request{Entries: ten}, 1000},
+		// all_with_all stands for the command line `all --with all`.
+		{"all_with_all", Request{Capabilities: all, WithDecisions: true, WithQuestions: true}, 100000},
+		// ten_entries stands for the command line `--entry 10`.
+		{"ten_entries", Request{Entries: ten}, 1000},
 	}
-	run := func(req Request) (time.Duration, int) {
-		runtime.GC()
-		start := time.Now()
+}
+
+// TestGeneratedMap reads and writes every case of the generated map of 100
+// capabilities and checks that enough bytes come out. It times nothing.
+func TestGeneratedMap(t *testing.T) {
+	root, cases := generatedMap(t)
+	for _, c := range cases {
 		m, err := Read(t.Context(), root)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v", c.name, err)
 		}
 		var w countWriter
-		if err := Write(&w, m, Flags{Req: req}); err != nil {
-			t.Fatal(err)
+		if err := Write(&w, m, Flags{Req: c.req}); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
 		}
-		return time.Since(start), int(w)
+		if int(w) < c.want {
+			t.Errorf("%s: wrote %d bytes, want at least %d", c.name, int(w), c.want)
+		}
 	}
-	runs := make([][]time.Duration, len(cases))
-	written := make([]int, len(cases))
-	for round := 0; round <= 7; round++ {
-		for i, c := range cases {
-			d, n := run(c.req)
-			written[i] = n
-			if round > 0 {
-				runs[i] = append(runs[i], d)
+}
+
+// BenchmarkSlice times the whole path physa map slice runs, reading the map
+// with the check, building and writing, on a generated map of 100
+// capabilities, once per case. Each run starts from a collected heap, as a
+// fresh physa process does. Each case's budget is 50 ms, named by
+// docs/architecture/01-map-and-slice.md §9a and checked by tools/latency in
+// CI's latency job, never by go test.
+func BenchmarkSlice(b *testing.B) {
+	root, cases := generatedMap(b)
+	for _, c := range cases {
+		b.Run(c.name, func(b *testing.B) {
+			for b.Loop() {
+				b.StopTimer()
+				runtime.GC()
+				b.StartTimer()
+				m, err := Read(b.Context(), root)
+				if err != nil {
+					b.Fatal(err)
+				}
+				var w countWriter
+				if err := Write(&w, m, Flags{Req: c.req}); err != nil {
+					b.Fatal(err)
+				}
+				if int(w) < c.want {
+					b.Fatalf("wrote %d bytes, want at least %d", int(w), c.want)
+				}
 			}
-		}
-	}
-	for i, c := range cases {
-		slices.Sort(runs[i])
-		median := runs[i][len(runs[i])/2]
-		if written[i] < c.want {
-			t.Fatalf("%s: wrote %d bytes, want at least %d", c.name, written[i], c.want)
-		}
-		if median >= 50*time.Millisecond {
-			t.Errorf("%s: read with the check, build and write took a median %v, want under 50ms (runs %v)", c.name, median, runs[i])
-		}
-		t.Logf("%s: median %v of %v, %d bytes", c.name, median, runs[i], written[i])
+		})
 	}
 }
 

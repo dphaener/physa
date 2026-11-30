@@ -225,8 +225,8 @@ Lesson from v1: its model was an append-only event log (about 27,000 entries, 12
 
 - **The map's files are its current state.** Reading the map never replays history. Superseded entries are edited in place; git is the archive.
 - **What really aggregates history uses the engine's SQLite store from day one**: strength and decay (from slice records, PR outcomes, signal events and rollbacks), the slice's current-state section, and anchor checks against git.
-- **A latency budget is a test from day one**: `physa map index` and `physa map slice` answer in under 50 ms on a generated map of 100 capabilities.
-- **No cache until that test fails.** If it does, the cache is keyed by file content hashes and rebuilt automatically, never a second source of truth.
+- **A latency budget is checked from day one**: `physa map index` and `physa map slice` answer in under 50 ms on a generated map of 100 capabilities. Since the change `latency-bench` (2026-11-30), benchmarks measure it, and CI's `latency` job fails when a median is at or past the budget. The default test run has no timing threshold.
+- **No cache until that check fails.** If it does, the cache is keyed by file content hashes and rebuilt automatically, never a second source of truth.
 
 ## 10. Settled with the owner (2026-11-19)
 

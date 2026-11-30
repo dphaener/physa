@@ -44,3 +44,25 @@ jobs:
 
       - name: Check the map's format
         run: go run ./cmd/physa map fmt --check
+
+  # Checks the latency budgets of 01 §9a. It is apart from the go job because the
+  # race detector slows the code too much for a budget to mean anything.
+  latency:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run the latency benchmarks
+        shell: bash
+        run: go test -run '^$' -bench '^Benchmark(Index|Slice)$' -count 7 ./internal/mapindex ./internal/mapslice | tee latency.txt
+
+      - name: Check each median against its budget
+        run: go run ./tools/latency latency.txt

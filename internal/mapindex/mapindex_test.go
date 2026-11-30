@@ -6,9 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/dphaener/physa/internal/mapfile"
 	"github.com/dphaener/physa/internal/mapfolder"
@@ -117,7 +117,7 @@ func TestWriteNoTrailingSpaces(t *testing.T) {
 	}
 }
 
-func put(t *testing.T, root, rel, text string) {
+func put(t testing.TB, root, rel, text string) {
 	t.Helper()
 	p := filepath.Join(root, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -130,7 +130,7 @@ func put(t *testing.T, root, rel, text string) {
 
 // putFolder writes one capability or the product, given as a single text, as
 // the folder the map reads.
-func putFolder(t *testing.T, root, dir, text string) {
+func putFolder(t testing.TB, root, dir, text string) {
 	t.Helper()
 	f, err := mapfolder.Split(text)
 	if err != nil {
@@ -155,20 +155,21 @@ func capability(n int) string {
 	return b.String()
 }
 
-func TestLatency(t *testing.T) {
-	if raceEnabled {
-		t.Skip("latency budgets don't hold under -race")
-	}
-	root := t.TempDir()
-	put(t, root, ".physa/README.md", "# Map\n\nRead the product first.\n")
-	put(t, root, ".physa/glossary.md", "# Glossary\n\n**Map**: The product's knowledge.\n_Avoid_: model\n")
-	putFolder(t, root, ".physa/product", "---\npromise: Teams ship with confidence.\n---\n\n# Mini\n\n## Rules\n\n### Never log emails\n`no-emails` · from docs/vision.md\nNever log customer emails.\nBecause: customers trust us.\n")
+// generatedMap writes a map of 100 capabilities and returns its root.
+func generatedMap(tb testing.TB) string {
+	tb.Helper()
+	root := tb.TempDir()
+	put(tb, root, ".physa/README.md", "# Map\n\nRead the product first.\n")
+	put(tb, root, ".physa/glossary.md", "# Glossary\n\n**Map**: The product's knowledge.\n_Avoid_: model\n")
+	putFolder(tb, root, ".physa/product", "---\npromise: Teams ship with confidence.\n---\n\n# Mini\n\n## Rules\n\n### Never log emails\n`no-emails` · from docs/vision.md\nNever log customer emails.\nBecause: customers trust us.\n")
 	for n := 1; n <= 100; n++ {
-		putFolder(t, root, fmt.Sprintf(".physa/capabilities/cap-%03d", n), capability(n))
+		putFolder(tb, root, fmt.Sprintf(".physa/capabilities/cap-%03d", n), capability(n))
 	}
+	return root
+}
 
-	start := time.Now()
-	m, problems, err := mapfile.Read(root)
+func TestGeneratedMap(t *testing.T) {
+	m, problems, err := mapfile.Read(generatedMap(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,8 +177,6 @@ func TestLatency(t *testing.T) {
 	if err := Write(io.Discard, lines); err != nil {
 		t.Fatal(err)
 	}
-	elapsed := time.Since(start)
-
 	if len(problems) != 0 {
 		t.Fatalf("generated map has problems: %v", problems)
 	}
@@ -187,7 +186,32 @@ func TestLatency(t *testing.T) {
 	if lines[0].Rules != 4 || lines[0].Decisions != 3 || lines[0].Questions != 1 {
 		t.Fatalf("unexpected counts: %+v", lines[0])
 	}
-	if elapsed >= 50*time.Millisecond {
-		t.Errorf("read, build and write took %v, want under 50ms", elapsed)
+}
+
+// BenchmarkIndex times what `physa map index` does on a generated map of 100
+// capabilities: reading the map with the check, building the index and writing
+// it. Each run starts from a collected heap, as a fresh physa process does.
+// Its budget is 50 ms, named by docs/architecture/01-map-and-slice.md section
+// 9a and checked by tools/latency in CI's latency job, never by go test.
+func BenchmarkIndex(b *testing.B) {
+	root := generatedMap(b)
+	for b.Loop() {
+		b.StopTimer()
+		runtime.GC()
+		b.StartTimer()
+		m, problems, err := mapfile.Read(root)
+		if err != nil {
+			b.Fatal(err)
+		}
+		lines := Build(m)
+		if err := Write(io.Discard, lines); err != nil {
+			b.Fatal(err)
+		}
+		if len(problems) != 0 {
+			b.Fatalf("generated map has problems: %v", problems)
+		}
+		if len(lines) != 100 {
+			b.Fatalf("got %d lines, want 100", len(lines))
+		}
 	}
 }

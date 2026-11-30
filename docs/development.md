@@ -28,9 +28,16 @@ go run ./cmd/physa map fmt --check
 go run ./cmd/physa check          # your branch's changes against the map
 ```
 
-CI runs all of these except the last. It doesn't check trailers yet, so `physa check` (range `origin/main..HEAD` by default) is how you catch a missing or wrong `Capability:` trailer before review does.
+CI runs all of these except the last, and its `latency` job runs the benchmarks described below. It doesn't check trailers yet, so `physa check` (range `origin/main..HEAD` by default) is how you catch a missing or wrong `Capability:` trailer before review does.
 
-A few timing tests (`TestLatency` in `internal/mapindex` and `internal/mapslice`) check that the map answers within the time an agent expects. On a loaded machine they can fail. Run them alone before you believe the failure.
+The default test run has no timing thresholds. Speed is measured by `BenchmarkIndex` (in `internal/mapindex`) and `BenchmarkSlice` (in `internal/mapslice`), which time the map's read paths on a generated map of 100 capabilities. CI's `latency` job runs them and fails when a case's median is at or past its budget of 50 ms (01 §9a). To run them yourself:
+
+```sh
+go test -run '^$' -bench '^Benchmark(Index|Slice)$' -count 7 ./internal/mapindex ./internal/mapslice | tee latency.txt
+go run ./tools/latency latency.txt
+```
+
+A loaded machine can push a median over its budget, so run them on a quiet one before you believe a failure.
 
 ## Before you change code
 
@@ -51,6 +58,7 @@ internal/         every package of the core, each with one job
 tools/codecheck/  the code rules CI enforces
 tools/hooks/      the prepare-commit-msg hook that stamps Session: and Change:
 tools/initstats/  measures a run of init on a repo whose map must stay private
+tools/latency/    the latency budgets CI's latency job checks
 .physa/           Physa's own map
 docs/             vision, designs, the plan, recipes and research
 ```

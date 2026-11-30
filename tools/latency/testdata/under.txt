@@ -1,0 +1,47 @@
+goos: linux
+goarch: amd64
+pkg: github.com/dphaener/physa/internal/mapindex
+cpu: Intel(R) Xeon(R) E-2224 CPU @ 3.40GHz
+BenchmarkIndex-4   	      90	  16670908 ns/op
+BenchmarkIndex-4   	      85	  15530640 ns/op
+BenchmarkIndex-4   	      54	  21685374 ns/op
+BenchmarkIndex-4   	      51	  21880168 ns/op
+BenchmarkIndex-4   	      62	  19042360 ns/op
+BenchmarkIndex-4   	      74	  15273202 ns/op
+BenchmarkIndex-4   	      66	  20156935 ns/op
+PASS
+ok  	github.com/dphaener/physa/internal/mapindex	16.387s
+goos: linux
+goarch: amd64
+pkg: github.com/dphaener/physa/internal/mapslice
+cpu: Intel(R) Xeon(R) E-2224 CPU @ 3.40GHz
+BenchmarkSlice/three-4         	      86	  18930091 ns/op
+BenchmarkSlice/three-4         	      50	  21289015 ns/op
+BenchmarkSlice/three-4         	     100	  22410978 ns/op
+BenchmarkSlice/three-4         	      49	  29420461 ns/op
+BenchmarkSlice/three-4         	      39	  44688052 ns/op
+BenchmarkSlice/three-4         	      75	  35392901 ns/op
+BenchmarkSlice/three-4         	      39	  27906332 ns/op
+BenchmarkSlice/all-4           	      27	  42823782 ns/op
+BenchmarkSlice/all-4           	      34	  32149930 ns/op
+BenchmarkSlice/all-4           	      96	  33461172 ns/op
+BenchmarkSlice/all-4           	      46	  31317844 ns/op
+BenchmarkSlice/all-4           	      36	  30451117 ns/op
+BenchmarkSlice/all-4           	      54	  21266543 ns/op
+BenchmarkSlice/all-4           	      50	  22270581 ns/op
+BenchmarkSlice/all_with_all-4  	      56	  28225070 ns/op
+BenchmarkSlice/all_with_all-4  	      61	  20588176 ns/op
+BenchmarkSlice/all_with_all-4  	      79	  22779239 ns/op
+BenchmarkSlice/all_with_all-4  	      99	  28489452 ns/op
+BenchmarkSlice/all_with_all-4  	      60	  20859812 ns/op
+BenchmarkSlice/all_with_all-4  	      97	  15488231 ns/op
+BenchmarkSlice/all_with_all-4  	     100	  11317227 ns/op
+BenchmarkSlice/ten_entries-4   	     124	   9412957 ns/op
+BenchmarkSlice/ten_entries-4   	     138	   9179769 ns/op
+BenchmarkSlice/ten_entries-4   	      93	  13106133 ns/op
+BenchmarkSlice/ten_entries-4   	     100	  10211216 ns/op
+BenchmarkSlice/ten_entries-4   	     121	   9721680 ns/op
+BenchmarkSlice/ten_entries-4   	     123	   9581337 ns/op
+BenchmarkSlice/ten_entries-4   	     132	   9108607 ns/op
+PASS
+ok  	github.com/dphaener/physa/internal/mapslice	64.314s

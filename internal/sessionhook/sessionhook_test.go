@@ -262,9 +262,7 @@ func runHook(t *testing.T, fake string, env ...string) (string, int) {
 	root, _ := repo(t)
 	bin := t.TempDir()
 	if fake != "" {
-		if err := os.WriteFile(filepath.Join(bin, "physa"), []byte("#!/bin/sh\n"+fake+"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		fakePhysa(t, bin, "#!/bin/sh\n"+fake+"\n")
 	}
 	hook := filepath.Join(bin, "hook")
 	if err := os.WriteFile(hook, script, 0o755); err != nil {
@@ -347,7 +345,7 @@ func TestHookTwiceAddsNothingNew(t *testing.T) {
 	t.Parallel()
 	root, _ := repo(t)
 	bin := t.TempDir()
-	os.WriteFile(filepath.Join(bin, "physa"), []byte("#!/bin/sh\necho my-pursuit/retry-queue\n"), 0o755)
+	fakePhysa(t, bin, "#!/bin/sh\necho my-pursuit/retry-queue\n")
 	hook := filepath.Join(bin, "hook")
 	os.WriteFile(hook, script, 0o755)
 	msg := filepath.Join(root, "MSG")

@@ -261,11 +261,7 @@ func fake(t *testing.T, stream, stderr string, code int) (string, string) {
 		"cat \"$d/stream\"\n" +
 		"cat \"$d/stderr\" >&2\n" +
 		"exit " + strconv.Itoa(code) + "\n"
-	cmd := filepath.Join(dir, "claude")
-	if err := os.WriteFile(cmd, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return cmd, rec
+	return fakeCommand(t, dir, script), rec
 }
 
 func write(t *testing.T, path, s string) {
@@ -444,10 +440,7 @@ func TestSessionCancel(t *testing.T) {
 		t.Skip("the fake agent is a shell script")
 	}
 	dir := t.TempDir()
-	cmd := filepath.Join(dir, "claude")
-	if err := os.WriteFile(cmd, []byte("#!/bin/sh\ncat > /dev/null\nexec sleep 60\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	cmd := fakeCommand(t, dir, "#!/bin/sh\ncat > /dev/null\nexec sleep 60\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	sess, err := (&Adapter{Command: cmd, Env: testEnv()}).Start(ctx, adapter.Spec{Prompt: "p"})
 	if err != nil {
@@ -471,11 +464,8 @@ func TestSessionCancelSendsInterrupt(t *testing.T) {
 	}
 	dir := t.TempDir()
 	mark := filepath.Join(dir, "interrupted")
-	cmd := filepath.Join(dir, "claude")
 	script := "#!/bin/sh\ntrap 'echo got > " + mark + "; exit 0' INT\ncat > /dev/null\necho ready > " + filepath.Join(dir, "ready") + "\nsleep 60 >/dev/null 2>&1 &\nwait\n"
-	if err := os.WriteFile(cmd, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	cmd := fakeCommand(t, dir, script)
 	ctx, cancel := context.WithCancel(context.Background())
 	sess, err := (&Adapter{Command: cmd, Env: testEnv()}).Start(ctx, adapter.Spec{Prompt: "p"})
 	if err != nil {
@@ -595,11 +585,8 @@ func TestSessionUsageCancelAtLimit(t *testing.T) {
 	}
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "stream"), asstA1+"\n"+asstB+"\n")
-	cmd := filepath.Join(dir, "claude")
 	script := "#!/bin/sh\ncat > /dev/null\ncat '" + dir + "/stream'\nexec sleep 60\n"
-	if err := os.WriteFile(cmd, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	cmd := fakeCommand(t, dir, script)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	const limit = 10

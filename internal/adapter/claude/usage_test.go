@@ -61,11 +61,7 @@ func TestUsageRunsUsageWithoutAPIKey(t *testing.T) {
 	}
 	write(t, filepath.Join(dir, "stream"), string(report))
 	script := "#!/bin/sh\nd='" + dir + "'\nprintf '%s\\n' \"$@\" > \"$d/argv\"\nenv > \"$d/env\"\ncat > \"$d/stdin\"\ncat \"$d/stream\"\n"
-	cmd := filepath.Join(dir, "claude")
-	write(t, cmd, script)
-	if err := os.Chmod(cmd, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	cmd := fakeCommand(t, dir, script)
 	u, err := (&Adapter{Command: cmd, Env: testEnv("ANTHROPIC_API_KEY=sk-secret", "PHYSA_KEEP=yes")}).Usage(context.Background())
 	if err != nil {
 		t.Fatal(err)

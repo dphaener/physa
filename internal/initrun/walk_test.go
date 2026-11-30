@@ -1,8 +1,10 @@
 package initrun
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -28,11 +30,23 @@ var walkReplies = map[string]string{
 }
 
 // walkAgent answers the walk phase's sessions by the area their message names
-// and gives every other session to next, when set.
+// and gives every other session to next, when set. Each walk session reports
+// tokens ({10, 2} when zero). The session of an area in fail fails as an agent
+// failure does. The session of the area cut waits until a session of
+// another area has ended, then calls cancel and ends as a stopped session
+// does once its ctx is done. areas holds the area of each walk session
+// started.
 type walkAgent struct {
 	mu     sync.Mutex
 	starts int
+	areas  []string
 	next   adapter.Adapter
+	tokens adapter.Tokens
+	fail   map[string]bool
+	cut    string
+	cancel context.CancelFunc
+	ended  chan struct{} // closed when a session of an area other than cut ended
+	once   sync.Once
 }
 
 func (a *walkAgent) Name() string { return "fake" }
@@ -41,16 +55,55 @@ func (a *walkAgent) Start(ctx context.Context, s adapter.Spec) (adapter.Session,
 	if !strings.HasPrefix(s.System, strings.TrimRight(walk.Walk, "\n")) {
 		return a.next.Start(ctx, s)
 	}
-	a.mu.Lock()
-	a.starts++
-	a.mu.Unlock()
 	m := walkAreaOf.FindStringSubmatch(s.Prompt)
-	text := ""
+	name := ""
 	if m != nil {
-		text = walkReplies[m[1]]
+		name = m[1]
 	}
-	return fakeSession{f: &fakeAgent{reports: []adapter.Tokens{{Input: 10, Output: 2}},
-		result: adapter.Result{Text: text, Model: "fake-model", Tokens: adapter.Tokens{Input: 10, Output: 2}, SessionID: s.SessionID}}, usage: s.Usage}, nil
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.starts++
+	a.areas = append(a.areas, name)
+	if a.ended == nil {
+		a.ended = make(chan struct{})
+	}
+	t := cmp.Or(a.tokens, adapter.Tokens{Input: 10, Output: 2})
+	res := adapter.Result{Text: walkReplies[name], Model: "fake-model", Tokens: t, SessionID: s.SessionID}
+	return &walkSession{a: a, ctx: ctx, area: name, res: res, usage: s.Usage}, nil
+}
+
+// walkSession is one walk session of a walkAgent.
+type walkSession struct {
+	a     *walkAgent
+	ctx   context.Context
+	area  string
+	res   adapter.Result
+	usage func(adapter.Tokens)
+}
+
+func (s *walkSession) Wait() (adapter.Result, error) {
+	if s.usage != nil {
+		s.usage(s.res.Tokens)
+	}
+	switch {
+	case s.area == s.a.cut && s.a.cut != "":
+		<-s.a.ended
+		s.a.cancel()
+		<-s.ctx.Done()
+		return adapter.Result{Tokens: adapter.Tokens{Input: 5}}, fmt.Errorf("%w: %w", adapter.ErrFailed, s.ctx.Err())
+	case s.a.fail[s.area]:
+		defer s.a.once.Do(func() { close(s.a.ended) })
+		return adapter.Result{Tokens: s.res.Tokens}, fmt.Errorf("%w: the agent stopped", adapter.ErrFailed)
+	}
+	defer s.a.once.Do(func() { close(s.a.ended) })
+	return s.res, nil
+}
+
+// walked is the areas of the walk sessions a started, sorted.
+func (a *walkAgent) walked() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Sorted(slices.Values(a.areas))
 }
 
 // walkEnv is areasEnv with the areas phase already run.
@@ -203,5 +256,36 @@ func TestWalkFootprintsNeverReachTheMap(t *testing.T) {
 				t.Errorf("%s holds %q", f, word)
 			}
 		}
+	}
+}
+
+// TestStuckWalkAreaFailsAndContinues checks that a --walk in which one
+// area's session fails exits 2, names that area, says the other is kept and
+// that physa init --walk walks only what is left, and stores no walk; a
+// second --walk starts a session only for the stuck area and stores the walk.
+func TestStuckWalkAreaFailsAndContinues(t *testing.T) {
+	t.Parallel()
+	env, a := walkEnv(t)
+	a.fail = map[string]bool{"zz-second-marker": true}
+	code, out, errOut := runInit(env, "--walk")
+	if code != 2 || out != "" || a.starts != 2 {
+		t.Fatalf("code %d, sessions %v\nstdout %s\nstderr %s", code, a.walked(), out, errOut)
+	}
+	want := "physa init: 1 of 2 areas did not end whole: zz-second-marker: "
+	if !strings.Contains(errOut, want) || !strings.HasSuffix(errOut, "; the other 1 is kept, and physa init --walk walks only what is left\n") {
+		t.Errorf("stderr lacks %q or does not end with what was kept:\n%s", want, errOut)
+	}
+	if _, wk, _, _, _ := stored(t, env); wk {
+		t.Error("a walk was stored")
+	}
+
+	b := &walkAgent{next: &areaAgent{}}
+	env.Agent = func(string) (adapter.Adapter, error) { return b, nil }
+	code, out, errOut = runInit(env, "--walk")
+	if code != 0 || !slices.Equal(b.walked(), []string{"zz-second-marker"}) {
+		t.Fatalf("second walk: code %d, sessions %v, want only zz-second-marker\nstdout %s\nstderr %s", code, b.walked(), out, errOut)
+	}
+	if _, wk, _, _, _ := stored(t, env); !wk {
+		t.Error("the continued walk stored no walk")
 	}
 }

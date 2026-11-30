@@ -1,4 +1,4 @@
-// Package walk holds the skill for init's walk: one session reads an area's code, tests and docs and names its capabilities, each a promise with a footprint, and marks every other source file of the area shared with a reason. Footprints are init's own scaffolding, kept in init's record and never in the map.
+// Package walk holds what init's walk reads and writes: the skill, the prompts that carry an area to a session, the parse and the check of its answer, and the record's types with Load. One session reads an area's code, tests and docs and names its capabilities, each a promise with a footprint, and marks every other source file of the area shared with a reason. Footprints are init's own scaffolding, kept in init's record and never in the map. The phase that runs the sessions is walkrun's.
 package walk
 
 import _ "embed"

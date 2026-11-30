@@ -1,4 +1,4 @@
-package walk
+package walkrun
 
 import (
 	"bytes"
@@ -21,6 +21,7 @@ import (
 	"github.com/dphaener/physa/internal/productpromise"
 	"github.com/dphaener/physa/internal/sourceset"
 	"github.com/dphaener/physa/internal/store"
+	"github.com/dphaener/physa/internal/walk"
 )
 
 // written is the file the fake agent tries to write in every session.
@@ -44,6 +45,9 @@ type fakeAgent struct {
 	refused  int
 	late     int // sessions started with a done ctx
 
+	refuse func(area string) error // when it returns an error, Start refuses the area's session with it
+	block  map[string]bool         // areas whose Wait ends only when the session's ctx does, with its error
+
 	gate          chan struct{} // when set, every Wait blocks until it closes
 	started       chan struct{}
 	running, most int
@@ -51,6 +55,7 @@ type fakeAgent struct {
 
 type fakeSession struct {
 	f    *fakeAgent
+	ctx  context.Context
 	s    adapter.Spec
 	area string
 	turn int
@@ -78,6 +83,11 @@ func (f *fakeAgent) Start(ctx context.Context, s adapter.Spec) (adapter.Session,
 		f.areas[s.SessionID] = m[1]
 	}
 	area := f.areas[s.SessionID]
+	if f.refuse != nil {
+		if err := f.refuse(area); err != nil {
+			return nil, err
+		}
+	}
 	f.specs = append(f.specs, s)
 	if tools := s.Tools(); tools == nil || slices.Contains(tools, "Write") { // nil is no fence
 		if err := os.WriteFile(filepath.Join(s.Dir, written), []byte("x"), 0o644); err != nil {
@@ -92,12 +102,19 @@ func (f *fakeAgent) Start(ctx context.Context, s adapter.Spec) (adapter.Session,
 		f.started <- struct{}{}
 	}
 	f.turns[area]++
-	return fakeSession{f, s, area, f.turns[area] - 1}, nil
+	return fakeSession{f, ctx, s, area, f.turns[area] - 1}, nil
 }
 
 func (s fakeSession) Wait() (adapter.Result, error) {
 	if s.f.gate != nil {
 		<-s.f.gate
+	}
+	if s.f.block[s.area] {
+		<-s.ctx.Done()
+		s.f.mu.Lock()
+		defer s.f.mu.Unlock()
+		s.f.running--
+		return adapter.Result{}, s.ctx.Err()
 	}
 	text := s.f.reply(s.area, s.turn, s.s)
 	s.f.mu.Lock()
@@ -124,6 +141,9 @@ var stored = []areas.AreaRecord{
 	{Name: "tooling", Promise: "The product builds and starts.", Files: []string{"Makefile", "cmd/main.go"}},
 }
 
+// storedFour are the fixture's areas and a fourth, in stored order.
+var storedFour = append(slices.Clone(stored), areas.AreaRecord{Name: "search", Promise: "People find things.", Files: []string{"app/search/index.go", "app/search/query.go"}})
+
 var storedSplit = sourceset.Division{Files: map[sourceset.Kind][]string{
 	sourceset.Test: {"spec/auth_test.go", "spec/billing_test.go"},
 	sourceset.Doc:  {"README.md", "docs/guide.md"},
@@ -143,6 +163,7 @@ var good = map[string]string{
 		{"name":"payments","promise":"People pay.","sources":["app/billing/pay.go","web/cart/cart.js"],"tests":["spec/"],"docs":[]}],"shared":[]}`,
 	"tooling": `{"capabilities":[{"name":"command-line","promise":"People start the product from a terminal.","sources":["cmd/main.go"],"tests":[],"docs":["README.md"]}],
 		"shared":[{"path":"Makefile","reason":"Build glue."}]}`,
+	"search": `{"capabilities":[{"name":"search","promise":"People find things.","sources":["app/search/"],"tests":[],"docs":[]}],"shared":[]}`,
 }
 
 // answers replies with good, or with first[area][turn] when there is one.
@@ -194,9 +215,9 @@ func setup(t *testing.T, f *fakeAgent, list []areas.AreaRecord) (*initrecord.Sto
 	return st, Session{Agent: func() (adapter.Adapter, error) { return f, nil }, Root: root, Now: func() time.Time { return walkAt }}
 }
 
-func load(t *testing.T, st *initrecord.Store) (Record, bool) {
+func load(t *testing.T, st *initrecord.Store) (walk.Record, bool) {
 	t.Helper()
-	r, ok, err := Load(t.Context(), st)
+	r, ok, err := walk.Load(t.Context(), st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +228,7 @@ func load(t *testing.T, st *initrecord.Store) (Record, bool) {
 // exactly one stored capability of that area or named shared in it, and
 // nothing else is. It returns the owner of each file ("shared" for a shared
 // one).
-func ownedOnce(t *testing.T, r Record, list []areas.AreaRecord) map[string]string {
+func ownedOnce(t *testing.T, r walk.Record, list []areas.AreaRecord) map[string]string {
 	t.Helper()
 	where, in := map[string]string{}, map[string]string{}
 	put := func(path, owner, area string) {
@@ -315,8 +336,8 @@ func TestRunEveryFileOwnedOrSharedIsStored(t *testing.T) {
 			{Name: "billing", Capabilities: []string{"invoices", "payments"}, Owned: 3, Parts: []string{}},
 			{Name: "tooling", Capabilities: []string{"command-line"}, Owned: 1, Shared: 1, Parts: []string{}},
 		},
-		Capabilities: 4, Owned: 7, Shared: 1, Renamed: []Rename{}, Model: "fake-model",
-		Tokens: adapter.Tokens{Input: 30, CachedInput: 6, Output: 9},
+		Capabilities: 4, Owned: 7, Shared: 1, Renamed: []walk.Rename{}, Model: "fake-model",
+		Tokens: adapter.Tokens{Input: 30, CachedInput: 6, Output: 9}, Done: 3, Of: 3,
 	}
 	if !reflect.DeepEqual(res, want) {
 		t.Errorf("result\n got %+v\nwant %+v", res, want)
@@ -382,19 +403,25 @@ func TestRunUnclaimedGoesBackToTheSameSession(t *testing.T) {
 	}
 }
 
-// (c) Still unclaimed after the fix rounds: nothing is stored and the error
-// names the area.
-func TestRunStillUnclaimedStoresNothing(t *testing.T) {
+// (c) Still unclaimed after the fix rounds: no walk is stored, the error
+// names the area and says the others are kept, they are, and a rerun starts
+// a session only for the stuck one and stores the walk.
+func TestRunStillUnclaimedStoresNoWalk(t *testing.T) {
+	t.Parallel()
 	f := &fakeAgent{reply: answers(map[string][]string{"billing": {billingLeavesCart, `{}`, `{"add":{}}`}})}
 	st, s := setup(t, f, stored)
 	res, err := Run(context.Background(), st, s)
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, want := range []string{"1 of 3 areas", "billing: still not whole after 2 fix rounds", "source files in no capability and not shared: 1,", "no footprints are stored"} {
+	for _, want := range []string{"1 of 3 areas did not end whole: billing: still not whole after 2 fix rounds", "source files in no capability and not shared: 1,", "; the other 2 are kept, and physa init --walk walks only what is left"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}
+	}
+	var stuck *Stuck
+	if !errors.As(err, &stuck) || stuck.Areas != 1 || stuck.Done != 2 || stuck.Of != 3 || errors.Is(err, adapter.ErrCapped) {
+		t.Errorf("error %#v is not the stuck one", err)
 	}
 	if strings.Contains(err.Error(), "accounts") || strings.Contains(err.Error(), "tooling") {
 		t.Errorf("error names an area that ended whole: %v", err)
@@ -402,13 +429,32 @@ func TestRunStillUnclaimedStoresNothing(t *testing.T) {
 	if _, ok := load(t, st); ok {
 		t.Error("a walk was stored")
 	}
+	if got := keptNames(t, st); !slices.Equal(got, []string{"accounts", "tooling"}) {
+		t.Errorf("kept %v, want accounts and tooling", got)
+	}
 	if n := len(f.of("billing")); n != 1+MaxFixRounds {
 		t.Errorf("billing had %d turns, want %d", n, 1+MaxFixRounds)
 	}
-	t.Logf("nothing stored; error: %v", err)
-	if res.FixRounds != MaxFixRounds || res.Unclaimed != 1 {
-		t.Errorf("fix rounds %d, unclaimed %d", res.FixRounds, res.Unclaimed)
+	t.Logf("no walk stored, kept %v; error: %v", keptNames(t, st), err)
+	if res.FixRounds != MaxFixRounds || res.Unclaimed != 1 || res.Kept != 0 || res.Done != 2 || res.Of != 3 {
+		t.Errorf("fix rounds %d, unclaimed %d, kept %d, done %d of %d", res.FixRounds, res.Unclaimed, res.Kept, res.Done, res.Of)
 	}
+
+	again := &fakeAgent{reply: answers(nil)}
+	s.Agent = func() (adapter.Adapter, error) { return again, nil }
+	res, err = Run(context.Background(), st, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("the rerun started sessions for %v", startedAreas(again))
+	if got := startedAreas(again); !slices.Equal(got, []string{"billing"}) {
+		t.Errorf("the rerun started sessions for %v, want only billing", got)
+	}
+	rec, ok := load(t, st)
+	if !ok || res.Kept != 2 || res.Done != 3 || res.Unclaimed != 0 || len(rec.Sessions) != 3 {
+		t.Errorf("stored %v, result %+v, sessions %v", ok, res, rec.Sessions)
+	}
+	ownedOnce(t, rec, stored)
 }
 
 // (d) Every session is read-only in the root, and a session's attempt to
@@ -469,7 +515,7 @@ func TestRunSplitWalksEachPartOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	top := f.of("billing")
-	if len(top) != 1 || top[0].System != Walk+"\n"+Split {
+	if len(top) != 1 || top[0].System != walk.Walk+"\n"+walk.Split {
 		t.Fatalf("billing specs %+v", top)
 	}
 	inv, pay := f.of("invoicing"), f.of("paying")
@@ -477,7 +523,7 @@ func TestRunSplitWalksEachPartOnce(t *testing.T) {
 		t.Fatalf("invoicing had %d turns, paying %d", len(inv), len(pay))
 	}
 	for _, spec := range []adapter.Spec{inv[0], pay[0]} {
-		if spec.Resume || spec.System != Walk || strings.Contains(spec.System, "Splitting an area") || spec.SessionID == top[0].SessionID {
+		if spec.Resume || spec.System != walk.Walk || strings.Contains(spec.System, "Splitting an area") || spec.SessionID == top[0].SessionID {
 			t.Errorf("a part's session is not fresh or holds the split section: resume %v, id %s", spec.Resume, spec.SessionID)
 		}
 		if !strings.Contains(spec.Prompt, "It is a part of the area `billing`") {
@@ -493,7 +539,7 @@ func TestRunSplitWalksEachPartOnce(t *testing.T) {
 	rec, _ := load(t, st)
 	ownedOnce(t, rec, []areas.AreaRecord{stored[0], {Name: "invoicing", Files: []string{"app/billing/invoice.go"}},
 		{Name: "paying", Files: []string{"app/billing/pay.go", "web/cart/cart.js"}}, stored[2]})
-	wantSplit := []SplitRecord{{Area: "billing", Parts: []areas.AreaRecord{
+	wantSplit := []walk.SplitRecord{{Area: "billing", Parts: []areas.AreaRecord{
 		{Name: "invoicing", Promise: "People get invoices.", Files: []string{"app/billing/invoice.go"}},
 		{Name: "paying", Promise: "People pay.", Files: []string{"app/billing/pay.go", "web/cart/cart.js"}},
 	}}}
@@ -608,7 +654,7 @@ func TestRunRenamesInAreaOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Rename{{Area: "billing", From: "sign-in", To: "sign-in-2"}}
+	want := []walk.Rename{{Area: "billing", From: "sign-in", To: "sign-in-2"}}
 	rec, _ := load(t, st)
 	if !reflect.DeepEqual(res.Renamed, want) || !reflect.DeepEqual(rec.Renamed, want) {
 		t.Errorf("renamed %+v and %+v, want %+v", res.Renamed, rec.Renamed, want)
@@ -665,7 +711,7 @@ func TestRunPromptsGiveNoCountToAimFor(t *testing.T) {
 		if strings.Contains(spec.System, "glossary.md") || strings.Contains(spec.Prompt, "glossary.md") {
 			t.Error("a session is pointed at the glossary file")
 		}
-		if !spec.Resume && !strings.Contains(spec.System, CapabilityDefinition) {
+		if !spec.Resume && !strings.Contains(spec.System, walk.CapabilityDefinition) {
 			t.Error("a session's system text lacks the capability definition")
 		}
 	}
@@ -692,7 +738,7 @@ func TestRunFixWithoutResumeStartsAFreshSession(t *testing.T) {
 		t.Fatalf("billing started %d sessions, want 2", len(fresh))
 	}
 	fix := fresh[1]
-	if fix.Resume || fix.SessionID == fresh[0].SessionID || fix.System != Walk+"\n"+Split || fix.Dir != s.Root || !fix.ReadOnly {
+	if fix.Resume || fix.SessionID == fresh[0].SessionID || fix.System != walk.Walk+"\n"+walk.Split || fix.Dir != s.Root || !fix.ReadOnly {
 		t.Errorf("fresh fix spec %+v", fix)
 	}
 	for _, want := range []string{"app/billing/pay.go (2 lines)", "## Your answer so far", `"name":"payments"`, "Source files in no capability and not shared", "web/cart/cart.js"} {
@@ -746,16 +792,13 @@ func TestRunUnreadableAnswerIsAskedOnce(t *testing.T) {
 }
 
 func TestCollectKeepsEntriesAsWrittenAndOldBodiesLoad(t *testing.T) {
-	j := &job{area: Area{Name: "a"}, fp: Footprints{Capabilities: []Footprint{{
+	j := &job{area: walk.Area{Name: "a"}, fp: walk.Footprints{Capabilities: []walk.Footprint{{
 		Name: "x", Promise: "p", Sources: []string{"s/a.go"},
 		Tests: []string{"t/a_test.go", "t/b_test.go"}, Other: []string{"cfg/a.yml"},
-		Entries: Entries{Tests: []string{"t/"}, Docs: []string{"docs/a.md"}, Other: []string{"cfg/"}},
+		Entries: walk.Entries{Tests: []string{"t/"}, Docs: []string{"docs/a.md"}, Other: []string{"cfg/"}},
 	}}}}
 	var res Result
-	rec, failed := collect([]*job{j}, &res)
-	if len(failed) != 0 {
-		t.Fatal(failed)
-	}
+	rec := collect([]keptArea{j.view()}, &res)
 	c := rec.Capabilities[0]
 	if !slices.Equal(c.Entries.Tests, []string{"t/"}) || !slices.Equal(c.Entries.Other, []string{"cfg/"}) || !slices.Equal(c.Other, []string{"cfg/a.yml"}) || len(c.Tests) != 2 {
 		t.Errorf("record %+v", c)
@@ -764,7 +807,7 @@ func TestCollectKeepsEntriesAsWrittenAndOldBodiesLoad(t *testing.T) {
 	if c.Entries.Tests[0] != "t/" {
 		t.Error("entries share the footprint's slice")
 	}
-	var old Record
+	var old walk.Record
 	body := `{"capabilities":[{"name":"x","promise":"p","sources":["s/a.go"],"tests":["t/a_test.go"],"docs":[],"area":"a","parent":""}],"shared":[],"splits":[],"renamed":[],"sessions":[]}`
 	if err := json.Unmarshal([]byte(body), &old); err != nil {
 		t.Fatal(err)
@@ -775,8 +818,8 @@ func TestCollectKeepsEntriesAsWrittenAndOldBodiesLoad(t *testing.T) {
 }
 
 // A cancel while the first Concurrency sessions run starts no session after
-// it: the agent receives exactly those, the run returns the cancel, and
-// nothing is stored.
+// it: the agent receives exactly those, the run returns the cancel, and no
+// walk is stored. No area's sessions ended whole, so none is kept.
 func TestRunCancelStartsNoSessionAfter(t *testing.T) {
 	var list []areas.AreaRecord
 	for _, n := range []string{"a", "b", "c", "d", "e", "f", "g"} {
@@ -806,6 +849,9 @@ func TestRunCancelStartsNoSessionAfter(t *testing.T) {
 	}
 	if _, ok := load(t, st); ok {
 		t.Error("a cancelled walk stored a record")
+	}
+	if got := keptNames(t, st); len(got) != 0 {
+		t.Errorf("kept %v, though no area ended whole", got)
 	}
 }
 

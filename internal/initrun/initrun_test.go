@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,16 +41,21 @@ func (m mergedFake) MergedPRs(context.Context, time.Time, int) ([]forge.PR, bool
 	return m.prs, false, nil
 }
 
-// fakeAgent replays scripted usage and text, and records its starts.
+// fakeAgent replays scripted usage and text, and records its starts. Start
+// may run from several goroutines, as recovery starts sessions at once, so mu
+// guards starts; a test reads it once the run has returned.
 type fakeAgent struct {
 	reports []adapter.Tokens
 	result  adapter.Result
+	mu      sync.Mutex
 	starts  int
 }
 
 func (f *fakeAgent) Name() string { return "fake" }
 func (f *fakeAgent) Start(_ context.Context, s adapter.Spec) (adapter.Session, error) {
+	f.mu.Lock()
 	f.starts++
+	f.mu.Unlock()
 	return fakeSession{f: f, usage: s.Usage}, nil
 }
 

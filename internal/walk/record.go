@@ -3,8 +3,6 @@ package walk
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"slices"
 
 	"github.com/dphaener/physa/internal/areas"
 	"github.com/dphaener/physa/internal/initrecord"
@@ -65,51 +63,4 @@ func Load(ctx context.Context, st *initrecord.Store) (Record, bool, error) {
 		err = json.Unmarshal(w.Body, &r)
 	}
 	return r, ok && err == nil, err
-}
-
-// collect reads the jobs in stored order, a split area's parts right after
-// it and never in the order sessions ended, into res and the record. A name
-// an earlier area took gets the next free number. failed names what failed.
-func collect(jobs []*job, res *Result) (rec Record, failed []string) {
-	rec = Record{Capabilities: []CapabilityRecord{}, Shared: []SharedRecord{}, Splits: []SplitRecord{}, Renamed: []Rename{}}
-	taken := map[string]bool{}
-	var all []*job
-	for _, j := range jobs {
-		all = append(append(all, j), j.parts...)
-	}
-	for _, j := range all {
-		a := j.area
-		ar := AreaResult{Name: a.Name, Parent: a.Parent, Capabilities: []string{}, Parts: []string{}}
-		res.FixRounds, res.Unclaimed = res.FixRounds+j.rounds, res.Unclaimed+j.unclaimed
-		if j.err != nil {
-			failed, j.fp = append(failed, fmt.Sprintf("%s: %v", a.Name, j.err)), Footprints{}
-		}
-		var parts []areas.AreaRecord
-		for _, p := range j.parts {
-			ar.Parts = append(ar.Parts, p.area.Name)
-			parts = append(parts, areas.AreaRecord{Name: p.area.Name, Promise: p.area.Promise, Files: p.area.Files})
-		}
-		if len(parts) > 0 {
-			rec.Splits = append(rec.Splits, SplitRecord{a.Name, parts})
-		}
-		for _, c := range j.fp.Capabilities {
-			kept := Capability{Name: c.Name, Promise: c.Promise, Sources: c.Sources, Tests: append([]string{}, c.Tests...), Docs: append([]string{}, c.Docs...), Other: append([]string{}, c.Other...)}
-			ent := Entries{slices.Clone(c.Entries.Tests), slices.Clone(c.Entries.Docs), slices.Clone(c.Entries.Other)}
-			for n := 2; taken[kept.Name]; n++ {
-				kept.Name = fmt.Sprintf("%s-%d", c.Name, n)
-			}
-			if taken[kept.Name] = true; kept.Name != c.Name {
-				rec.Renamed = append(rec.Renamed, Rename{Area: a.Name, From: c.Name, To: kept.Name})
-			}
-			rec.Capabilities = append(rec.Capabilities, CapabilityRecord{kept, a.Name, a.Parent, ent})
-			ar.Capabilities, ar.Owned = append(ar.Capabilities, kept.Name), ar.Owned+len(c.Sources)
-		}
-		for _, s := range j.fp.Shared {
-			rec.Shared, ar.Shared = append(rec.Shared, SharedRecord{s, a.Name}), ar.Shared+1
-		}
-		res.Areas = append(res.Areas, ar)
-		res.Capabilities, res.Owned, res.Shared = res.Capabilities+len(ar.Capabilities), res.Owned+ar.Owned, res.Shared+ar.Shared
-	}
-	res.Renamed = rec.Renamed
-	return rec, failed
 }

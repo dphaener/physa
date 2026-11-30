@@ -1,4 +1,5 @@
-package walk
+// Package walkrun runs init's walk: one read-only session per stored area, which names the area's capabilities with their footprints or splits it once. It keeps every area that ended whole in init's record the moment it is done, walks only the areas not yet kept, and stores the walk from the kept areas when the last one is done. The skill, the check and the record's types are walk's. Nothing reaches the repo or the map.
+package walkrun
 
 import (
 	"cmp"
@@ -7,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,6 +19,7 @@ import (
 	"github.com/dphaener/physa/internal/productpromise"
 	"github.com/dphaener/physa/internal/sourceset"
 	"github.com/dphaener/physa/internal/vcs"
+	"github.com/dphaener/physa/internal/walk"
 )
 
 const (
@@ -36,6 +37,8 @@ const (
 type Store interface {
 	Areas(ctx context.Context) (initrecord.Areas, bool, error)
 	PutWalk(context.Context, initrecord.Walk) error
+	WalkAreas(ctx context.Context) ([]initrecord.WalkArea, error)
+	PutWalkArea(context.Context, initrecord.WalkArea) error
 }
 
 // Session is the agent, the root its sessions read, progress and the clock.
@@ -57,7 +60,9 @@ type AreaResult struct {
 }
 
 // Result is what the walk ended with: each area in stored order, its parts
-// after it, and the totals. Unclaimed is 0 when the walk was stored.
+// after it, and the totals, over the areas kept and this run's sessions.
+// Unclaimed is 0 when the walk was stored. Of the Of stored areas, Kept were
+// kept by an earlier walk and Done are kept now.
 type Result struct {
 	Areas        []AreaResult   `json:"areas"`
 	Capabilities int            `json:"capabilities"`
@@ -65,16 +70,22 @@ type Result struct {
 	Shared       int            `json:"shared"`
 	Unclaimed    int            `json:"unclaimed"`
 	FixRounds    int            `json:"fix_rounds"`
-	Renamed      []Rename       `json:"renamed"`
+	Renamed      []walk.Rename  `json:"renamed"`
 	Model        string         `json:"model"`
 	Tokens       adapter.Tokens `json:"tokens"`
+	Kept         int            `json:"kept"`
+	Done         int            `json:"done"`
+	Of           int            `json:"of"`
 }
 
-// Run is init's walk: one read-only session per stored area, at most
-// Concurrency at once, names the area's capabilities with their footprints
-// and its shared files, or splits it once into parts walked the same way.
-// The walk is stored in init's record only when every area ended whole;
-// otherwise the error names each that failed. Nothing reaches the repo or map.
+// Run is init's walk: one read-only session per stored area not yet kept,
+// at most Concurrency at once, names the area's capabilities with their
+// footprints and its shared files, or splits it once into parts walked the
+// same way. Each area that ends whole is kept in init's record the moment it
+// is done. When every stored area is kept, the walk is stored from the kept
+// areas, in stored order, which clears them. Otherwise no walk is stored and
+// the error is the cancelled ctx's, a *Stuck naming each area that failed, or
+// one wrapping adapter.ErrCapped. Nothing reaches the repo or the map.
 func Run(ctx context.Context, st Store, s Session) (Result, error) {
 	stored, _, err := st.Areas(ctx)
 	if err != nil {
@@ -87,68 +98,104 @@ func Run(ctx context.Context, st Store, s Session) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	a, err := s.Agent()
+	rows, err := st.WalkAreas(ctx)
 	if err != nil {
 		return Result{}, err
 	}
-	r := &runner{a: a, s: s, split: from.Split, sizes: map[string]int{}, lead: productpromise.Lead(ctx, st)}
+	r := &runner{st: st, s: s, at: stored.At, now: time.Now, split: from.Split, sizes: map[string]int{}, lead: productpromise.Lead(ctx, st), kept: earlier(rows, stored.At, from.Areas)}
+	if s.Now != nil {
+		r.now = s.Now
+	}
+	r.res.Kept, r.res.Done, r.res.Of = len(r.kept), len(r.kept), len(from.Areas)
+	r.res.Model, r.res.Tokens = r.totals(from.Areas)
 	var jobs []*job
+	walked := map[string]*job{}
 	for _, ar := range from.Areas {
-		jobs = append(jobs, &job{system: Walk + "\n" + Split, area: Area{Name: ar.Name, Promise: ar.Promise, Files: ar.Files}})
+		if _, ok := r.kept[ar.Name]; ok {
+			continue
+		}
+		j := &job{system: walk.Walk + "\n" + walk.Split, area: walk.Area{Name: ar.Name, Promise: ar.Promise, Files: ar.Files}}
+		jobs, walked[ar.Name] = append(jobs, j), j
 		for _, f := range ar.Files {
 			if l, err := sourceset.List(s.Root, []vcs.TrackedFile{{Path: f}}); err == nil && len(l.Files) == 1 {
 				r.sizes[f] = l.Files[0].Lines
 			}
 		}
 	}
-	r.all(ctx, jobs)
+	if r.res.Kept > 0 && s.Progress != nil {
+		fmt.Fprintln(s.Progress, continuing(r.res.Kept, r.res.Of))
+	}
+	if len(jobs) > 0 { // with every area kept, no agent is needed
+		if r.a, err = s.Agent(); err != nil {
+			return r.res, err
+		}
+		r.all(ctx, jobs)
+	}
+	var list []keptArea
+	for _, ar := range from.Areas {
+		if k, ok := r.kept[ar.Name]; ok {
+			list = append(list, k.area)
+			continue
+		}
+		j := walked[ar.Name]
+		list = append(list, j.view())
+		for _, p := range append([]*job{j}, j.parts...) {
+			r.res.Unclaimed += p.unclaimed
+		}
+	}
+	rec := collect(list, &r.res)
+	r.res.Done = len(r.kept)
 	if err := ctx.Err(); err != nil {
-		return r.res, err // a cancelled walk stores nothing
+		return r.res, err // a cancelled walk stores no walk; its whole areas are kept
 	}
-	rec, failed := collect(jobs, &r.res)
-	rec.Sessions = r.ids
-	if len(failed) > 0 {
-		return r.res, fmt.Errorf("%d of %d areas did not end whole, so no footprints are stored: %s", len(failed), len(r.res.Areas), strings.Join(failed, "; "))
+	if r.res.Done < r.res.Of {
+		return r.res, r.stopped(jobs)
 	}
-	now := time.Now
-	if s.Now != nil {
-		now = s.Now
-	}
+	r.res.Model, r.res.Tokens = r.totals(from.Areas)
 	body, _ := json.Marshal(rec) // strings only: it cannot fail
 	t := r.res.Tokens
-	return r.res, st.PutWalk(ctx, initrecord.Walk{AreasAt: stored.At, At: now().UTC(), Model: r.res.Model, Input: t.Input, CachedInput: t.CachedInput, Output: t.Output, Body: body})
+	return r.res, st.PutWalk(ctx, initrecord.Walk{AreasAt: stored.At, At: r.now().UTC(), Model: r.res.Model, Input: t.Input, CachedInput: t.CachedInput, Output: t.Output, Body: body})
 }
 
-// job is one area's walk, written only by the goroutine walking it.
+// job is one area's walk, written only by the goroutine walking it, apart
+// from ids, model and used, which the runner's lock guards.
 type job struct {
-	area              Area
+	area              walk.Area
 	system, msg, id   string
 	rounds, unclaimed int
-	fp                Footprints
+	fp                walk.Footprints
 	parts             []*job
 	err               error
+
+	top   *job           // the area a part was split from; nil in a top-level area
+	ids   []string       // a top-level area's session ids in the order they started, its parts' among them
+	model string         // the model of the last of those sessions that named one
+	used  adapter.Tokens // what those sessions used
 }
 
 // runner holds what every area's session shares.
 type runner struct {
 	a     adapter.Adapter
+	st    Store
 	s     Session
+	at    time.Time // the stored areas' time
+	now   func() time.Time
 	split sourceset.Division
 	sizes map[string]int
 	lead  string // the product's promise block, ahead of each message; empty when none is stated
 
-	mu  sync.Mutex // guards progress, res and ids
-	res Result
-	ids []string
+	mu   sync.Mutex // guards progress, res, kept and each job's ids, model and used
+	res  Result
+	kept map[string]keptRow // the areas kept, by name: an earlier walk's and this one's
 }
 
 // all walks jobs in order, at most Concurrency at once, each one's parts
-// after it when it split, and returns when none is left.
+// after it when it split, keeps each area the moment it and its parts are
+// done, and returns when none is left.
 func (r *runner) all(ctx context.Context, jobs []*job) {
 	slots := make(chan struct{}, Concurrency)
-	var wg sync.WaitGroup
-	var start func(jobs []*job)
-	start = func(jobs []*job) {
+	each := func(jobs []*job, after func(*job)) {
+		var wg sync.WaitGroup
 		for _, j := range jobs {
 			slots <- struct{}{} // taken before the next job is, so jobs start in order
 			wg.Add(1)
@@ -156,16 +203,19 @@ func (r *runner) all(ctx context.Context, jobs []*job) {
 				defer wg.Done()
 				j.err = r.walk(ctx, j)
 				<-slots
-				start(j.parts)
+				after(j)
 			}()
 		}
+		wg.Wait()
 	}
-	start(jobs)
-	wg.Wait()
+	each(jobs, func(j *job) {
+		each(j.parts, func(*job) {})
+		r.keep(ctx, j)
+	})
 }
 
 // turn sends prompt to j's session, read-only in the root, and adds what it
-// used to the result. The first prompt starts the session; when the agent
+// used to the result and to j's top-level area. The first prompt starts the session; when the agent
 // cannot resume, a later one starts afresh after the area's message and sofar.
 func (r *runner) turn(ctx context.Context, j *job, sofar, prompt, what string) (string, error) {
 	// A cancelled ctx starts no session.
@@ -173,13 +223,14 @@ func (r *runner) turn(ctx context.Context, j *job, sofar, prompt, what string) (
 		return "", err
 	}
 	spec := adapter.Spec{Prompt: prompt, SessionID: j.id, Resume: j.id != "", Dir: r.s.Root, ReadOnly: true}
+	top := cmp.Or(j.top, j)
 	var last atomic.Pointer[adapter.Tokens]
 	spec.Usage = func(t adapter.Tokens) { last.Store(&t) }
 	r.mu.Lock()
 	if !spec.Resume {
 		j.id = draft.NewSessionID()
 		spec.System, spec.SessionID = j.system, j.id
-		r.ids = append(r.ids, j.id)
+		top.ids = append(top.ids, j.id)
 	}
 	if r.s.Progress != nil {
 		fmt.Fprintf(r.s.Progress, "physa init: walk: %s: %s; session %s\n", j.area.Name, what, spec.SessionID)
@@ -199,9 +250,8 @@ func (r *runner) turn(ctx context.Context, j *job, sofar, prompt, what string) (
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	t := &r.res.Tokens
-	t.Input, t.CachedInput, t.Output = t.Input+out.Tokens.Input, t.CachedInput+out.Tokens.CachedInput, t.Output+out.Tokens.Output
-	r.res.Model = cmp.Or(out.Model, r.res.Model)
+	r.res.Tokens, top.used = plus(r.res.Tokens, out.Tokens), plus(top.used, out.Tokens)
+	r.res.Model, top.model = cmp.Or(out.Model, r.res.Model), cmp.Or(out.Model, top.model)
 	return out.Text, err
 }
 
@@ -210,37 +260,37 @@ func (r *runner) turn(ctx context.Context, j *job, sofar, prompt, what string) (
 // leaves in j the footprints, or the parts of a top-level area that split.
 func (r *runner) walk(ctx context.Context, j *job) error {
 	a := j.area
-	j.msg, j.unclaimed = r.lead+Message(a, r.split, r.sizes), len(a.Files)
+	j.msg, j.unclaimed = r.lead+walk.Message(a, r.split, r.sizes), len(a.Files)
 	text, err := r.turn(ctx, j, "", j.msg, "walking "+sourceset.FileCount(len(a.Files)))
 	if err != nil {
 		return err
 	}
-	ans, err := Parse(text)
+	ans, err := walk.Parse(text)
 	if err != nil {
 		if text, err = r.turn(ctx, j, "", fmt.Sprintf(answerNow, err), "asked to answer now"); err != nil {
 			return err
 		}
-		if ans, err = Parse(text); err != nil {
+		if ans, err = walk.Parse(text); err != nil {
 			return fmt.Errorf("the walk answer: %w", err)
 		}
 	}
 	for round := 0; ; round++ {
-		var p Problems
-		var parts []Area
+		var p walk.Problems
+		var parts []walk.Area
 		switch {
 		case len(ans.Capabilities) > 0:
 			ans.Split = nil
-			j.fp, p = Check(a, ans, r.split)
+			j.fp, p = walk.Check(a, ans, r.split)
 			j.unclaimed = len(p.Unclaimed) + len(p.Twice)
 		case a.Parent != "":
 			p.Names = []string{partFault}
 		default:
-			j.fp = Footprints{}
-			parts, p = CheckSplit(a, ans)
+			j.fp = walk.Footprints{}
+			parts, p = walk.CheckSplit(a, ans)
 		}
 		if p.Empty() {
 			for _, part := range parts {
-				j.parts = append(j.parts, &job{area: part, system: Walk})
+				j.parts = append(j.parts, &job{area: part, system: walk.Walk, top: j})
 			}
 			j.unclaimed = 0
 			return nil
@@ -250,13 +300,13 @@ func (r *runner) walk(ctx context.Context, j *job) error {
 		}
 		j.rounds++
 		sofar, _ := json.Marshal(ans)
-		if text, err = r.turn(ctx, j, fmt.Sprintf(answerSoFar, sofar), FixPrompt(p), fmt.Sprintf("fix round %d", round+1)); err != nil {
+		if text, err = r.turn(ctx, j, fmt.Sprintf(answerSoFar, sofar), walk.FixPrompt(p), fmt.Sprintf("fix round %d", round+1)); err != nil {
 			return err
 		}
-		if whole, err := Parse(text); err == nil {
+		if whole, err := walk.Parse(text); err == nil {
 			ans = whole
-		} else if fix, err := ParseFix(text); err == nil {
-			ans = Apply(ans, fix)
+		} else if fix, err := walk.ParseFix(text); err == nil {
+			ans = walk.Apply(ans, fix)
 		}
 	}
 }

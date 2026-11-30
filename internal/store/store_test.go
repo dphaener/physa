@@ -182,8 +182,8 @@ func TestMigration21DropsTheStoredProposal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got := version(t, s); got != 21 {
-		t.Errorf("user_version = %d, want 21", got)
+	if got := version(t, s); got != 22 {
+		t.Errorf("user_version = %d, want 22", got)
 	}
 	var n int
 	err = s.db.QueryRow("SELECT count(*) FROM init_proposal").Scan(&n)
@@ -230,8 +230,8 @@ func TestMigration21DropsTheStoredProposal(t *testing.T) {
 
 func TestFreshStoreMigratesToLatest(t *testing.T) {
 	s, _ := open(t)
-	if got := version(t, s); got != 21 {
-		t.Errorf("user_version = %d, want 21", got)
+	if got := version(t, s); got != 22 {
+		t.Errorf("user_version = %d, want 22", got)
 	}
 	var n int
 	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'slice_records'").Scan(&n); err != nil || n != 1 {
@@ -450,8 +450,8 @@ func TestEngineTableChecks(t *testing.T) {
 
 func TestPlanTables(t *testing.T) {
 	s, _ := open(t)
-	if got := version(t, s); got != 21 {
-		t.Fatalf("user_version = %d, want 21", got)
+	if got := version(t, s); got != 22 {
+		t.Fatalf("user_version = %d, want 22", got)
 	}
 	for _, table := range []string{"changes", "session_changes", "spends", "needs_you"} {
 		var n int

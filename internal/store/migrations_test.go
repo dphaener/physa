@@ -162,4 +162,7 @@ func TestMigrationFiveUpgradesVersionFourStore(t *testing.T) {
 	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'init_proposal'").Scan(&n); err != nil || n != 0 {
 		t.Errorf("init_proposal tables = %d, %v; want none after the upgrade", n, err)
 	}
+	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'init_walk_area'").Scan(&n); err != nil || n != 1 {
+		t.Errorf("init_walk_area tables = %d, %v; want one after the upgrade", n, err)
+	}
 }

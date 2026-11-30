@@ -18,8 +18,10 @@ import (
 	"github.com/dphaener/physa/internal/api"
 	"github.com/dphaener/physa/internal/engine"
 	"github.com/dphaener/physa/internal/forge"
+	"github.com/dphaener/physa/internal/repos"
 	"github.com/dphaener/physa/internal/state"
 	stateevidence "github.com/dphaener/physa/internal/state/evidence"
+	"github.com/dphaener/physa/internal/store"
 )
 
 // goodSignal is a whole signal, read on a day well after any test runs.
@@ -237,7 +239,8 @@ func TestBadRequests(t *testing.T) {
 
 func TestDescribeShowsEachMethod(t *testing.T) {
 	e := newEnv(t)
-	for _, m := range []string{"idea.add", "idea.list", "idea.show", "pursuit.start", "pursuit.list", "pursuit.show", "pursuit.stop", "plan.set", "plan.show", "pursuit.work", "pursuit.spend", "evidence.list"} {
+	for _, m := range []string{"idea.add", "idea.list", "idea.show", "pursuit.start", "pursuit.list", "pursuit.show", "pursuit.stop", "plan.set", "plan.show", "pursuit.work", "pursuit.spend", "evidence.list",
+		"run.create", "run.result", "run.state", "run.outcome", "run.ask", "run.call", "run.finding"} {
 		var d api.Description
 		if err := e.c.Call(context.Background(), "api.describe", api.DescribeInput{Name: m}, &d); err != nil {
 			t.Fatalf("describe %s: %v", m, err)
@@ -253,7 +256,7 @@ func TestDescribeShowsEachMethod(t *testing.T) {
 	if err := e.c.Call(context.Background(), "api.list", nil, &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list) < 12+2 {
+	if len(list) < 19+2 {
 		t.Errorf("api.list has %d methods", len(list))
 	}
 }
@@ -502,4 +505,136 @@ func TestIdeaAddNamesThePersonWhenLeftOut(t *testing.T) {
 	}
 	named = ""
 	e.badRequest("idea.add", map[string]any{"text": "Nobody to own it"}, "person")
+}
+
+const (
+	shaA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	shaB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+)
+
+// runEnv is a planEnv with a plan set and one run of first-step created.
+func runEnv(t *testing.T) (*env, client.RunOut) {
+	t.Helper()
+	e := planEnv(t)
+	e.setPlan()
+	var r client.RunOut
+	e.must("run.create", map[string]any{"pursuit": "try-a-quiet-mode", "change": "first-step", "level": 1}, &r)
+	return e, r
+}
+
+func (e *env) outcome(run int64, commit string) client.RunReportOut {
+	e.t.Helper()
+	var out client.RunReportOut
+	e.must("run.outcome", map[string]any{"run": run, "item": 1, "verdict": "passed", "commit": commit, "vouched_by": "ann"}, &out)
+	return out
+}
+
+func (e *env) result(run int64, commit string) {
+	e.t.Helper()
+	e.must("run.result", map[string]any{"run": run, "branch": "first-step", "commit": commit, "pr": "https://example.com/pull/1"}, nil)
+}
+
+func TestRunOutcomeForAnotherCommitIsStale(t *testing.T) {
+	e, r := runEnv(t)
+	e.result(r.ID, shaA)
+	if o := e.outcome(r.ID, shaB); !o.Stale {
+		t.Fatalf("outcome for B after a result for A = %+v, want stale", o)
+	}
+	if o := e.outcome(r.ID, shaA); o.Stale {
+		t.Fatalf("outcome for A after a result for A = %+v, want not stale", o)
+	}
+	e.result(r.ID, shaB)
+	if o := e.outcome(r.ID, shaA); !o.Stale {
+		t.Fatalf("outcome for A after a result for B = %+v, want stale", o)
+	}
+}
+
+// TestRunOutcomeWithoutVouchedByIsRefused reads the store through a read-only
+// handle on its file, which the running engine allows (WAL).
+func TestRunOutcomeWithoutVouchedByIsRefused(t *testing.T) {
+	e, r := runEnv(t)
+	base := map[string]any{"run": r.ID, "item": 1, "verdict": "passed", "commit": shaA}
+	e.badRequest("run.outcome", base, "vouched_by")
+	blank := map[string]any{"vouched_by": "  "}
+	for k, v := range base {
+		blank[k] = v
+	}
+	e.badRequest("run.outcome", blank, "vouched_by")
+	dir, err := repos.StoreDir(e.repo, e.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.OpenReadOnly(context.Background(), filepath.Join(dir, "physa.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{"SELECT count(*) FROM run_outcomes", "SELECT count(*) FROM events WHERE kind = 'run.outcome'"} {
+		var n int
+		if err := db.QueryRow(q).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s = %d, %v; want 0", q, n, err)
+		}
+	}
+}
+
+func TestRunBadRequests(t *testing.T) {
+	e, r := runEnv(t)
+	run := r.ID
+	e.badRequest("run.create", map[string]any{"pursuit": "nope", "change": "first-step", "level": 1}, `"nope"`)
+	e.badRequest("run.create", map[string]any{"pursuit": "try-a-quiet-mode", "change": "first-step", "level": 4}, "level")
+	e.badRequest("run.result", map[string]any{"run": 999, "branch": "b", "commit": shaA, "pr": "p"}, "999")
+	e.badRequest("run.result", map[string]any{"run": run, "branch": "", "commit": shaA, "pr": "p"}, "branch")
+	e.badRequest("run.state", map[string]any{"run": 999, "state": "done"}, "999")
+	e.badRequest("run.state", map[string]any{"run": run, "state": "dancing"}, "dancing")
+	e.badRequest("run.outcome", map[string]any{"run": 999, "item": 1, "verdict": "passed", "commit": shaA, "vouched_by": "ann"}, "999")
+	e.badRequest("run.outcome", map[string]any{"run": run, "item": 1, "verdict": "maybe", "commit": shaA, "vouched_by": "ann"}, "maybe")
+	e.badRequest("run.ask", map[string]any{"run": 999, "question": "q"}, "999")
+	e.badRequest("run.ask", map[string]any{"run": run, "question": ""}, "question")
+	e.badRequest("run.call", map[string]any{"run": run, "choice": "c", "reason": ""}, "reason")
+	e.badRequest("run.finding", map[string]any{"run": run, "check": "review", "level": "warning", "text": ""}, "text")
+	e.badRequest("run.state", map[string]any{"run": run, "state": "done", "reason": "r"}, "reason")
+	var out client.RunOut
+	e.must("run.state", map[string]any{"run": run, "state": "error", "reason": "it crashed", "stderr_tail": "boom"}, &out)
+	if out.Ended == "" || out.EndReason != "it crashed" || out.StderrTail != "boom" {
+		t.Fatalf("run.state error = %+v", out)
+	}
+	e.badRequest("run.state", map[string]any{"run": run, "state": "working"}, "error")
+	e.badRequest("run.result", map[string]any{"run": run, "branch": "b", "commit": shaA, "pr": "p"}, "a retry is a new run")
+}
+
+func TestRunMethodsHappyPath(t *testing.T) {
+	e, r := runEnv(t)
+	if r.ID == 0 || r.State != "working" || r.Pursuit != "try-a-quiet-mode" || r.Change != "first-step" || r.PlanRevision != 1 || r.Level != 1 || r.Started == "" || r.Ended != "" {
+		t.Fatalf("run.create = %+v", r)
+	}
+	var out client.RunOut
+	e.must("run.state", map[string]any{"run": r.ID, "state": "blocked"}, &out)
+	if out.State != "blocked" || out.Ended != "" {
+		t.Fatalf("run.state blocked = %+v", out)
+	}
+	e.must("run.state", map[string]any{"run": r.ID, "state": "done", "stderr_tail": "bye"}, &out)
+	if out.State != "done" || out.Ended != "" || out.StderrTail != "bye" {
+		t.Fatalf("run.state done = %+v", out)
+	}
+	e.must("run.result", map[string]any{"run": r.ID, "branch": "first-step", "commit": shaA, "pr": "https://example.com/pull/1"}, &out)
+	if out.ID != r.ID || out.Branch != "first-step" || out.Commit != shaA || out.PR != "https://example.com/pull/1" || out.Ended == "" {
+		t.Fatalf("run.result = %+v", out)
+	}
+	if o := e.outcome(r.ID, shaA); o.Stale || o.ID == 0 {
+		t.Fatalf("run.outcome = %+v", o)
+	}
+	var rep client.RunReportOut
+	e.must("run.ask", map[string]any{"run": r.ID, "question": "Hide warnings?"}, &rep)
+	if rep.ID == 0 || rep.SaidBy != "" {
+		t.Fatalf("run.ask = %+v", rep)
+	}
+	e.must("run.call", map[string]any{"run": r.ID, "choice": "yes", "reason": "the name says quiet"}, &rep)
+	if rep.ID == 0 {
+		t.Fatalf("run.call = %+v", rep)
+	}
+	e.must("run.finding", map[string]any{"run": r.ID, "check": "review", "level": "warning", "text": "Undocumented."}, &rep)
+	if rep.ID == 0 || rep.SaidBy != "harness" {
+		t.Fatalf("run.finding = %+v", rep)
+	}
+	e.badRequest("run.state", map[string]any{"run": r.ID, "state": "done"}, "ended at its pull request")
 }

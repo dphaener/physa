@@ -182,8 +182,8 @@ func TestMigration21DropsTheStoredProposal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got := version(t, s); got != 22 {
-		t.Errorf("user_version = %d, want 22", got)
+	if got := version(t, s); got != 23 {
+		t.Errorf("user_version = %d, want 23", got)
 	}
 	var n int
 	err = s.db.QueryRow("SELECT count(*) FROM init_proposal").Scan(&n)
@@ -230,8 +230,8 @@ func TestMigration21DropsTheStoredProposal(t *testing.T) {
 
 func TestFreshStoreMigratesToLatest(t *testing.T) {
 	s, _ := open(t)
-	if got := version(t, s); got != 22 {
-		t.Errorf("user_version = %d, want 22", got)
+	if got := version(t, s); got != 23 {
+		t.Errorf("user_version = %d, want 23", got)
 	}
 	var n int
 	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'slice_records'").Scan(&n); err != nil || n != 1 {
@@ -450,8 +450,8 @@ func TestEngineTableChecks(t *testing.T) {
 
 func TestPlanTables(t *testing.T) {
 	s, _ := open(t)
-	if got := version(t, s); got != 22 {
-		t.Fatalf("user_version = %d, want 22", got)
+	if got := version(t, s); got != 23 {
+		t.Fatalf("user_version = %d, want 23", got)
 	}
 	for _, table := range []string{"changes", "session_changes", "spends", "needs_you"} {
 		var n int
@@ -555,5 +555,45 @@ func TestEvidenceUnique(t *testing.T) {
 	}
 	if _, err := s.db.Exec(`INSERT INTO evidence_polls (id) VALUES (2)`); err == nil {
 		t.Error("a second evidence_polls row was accepted, want one per store")
+	}
+}
+
+func TestRunTables(t *testing.T) {
+	s, _ := open(t)
+	for _, table := range []string{"runs", "run_outcomes", "run_asks", "run_calls", "run_findings"} {
+		var n int
+		if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table).Scan(&n); err != nil || n != 1 {
+			t.Errorf("%s tables = %d, %v; want 1", table, n, err)
+		}
+	}
+}
+
+func TestRunOutcomeChecks(t *testing.T) {
+	s, _ := open(t)
+	const now = "2026-11-01T12:00:00Z"
+	for _, q := range []string{
+		`INSERT INTO ideas (id, slug, text, person, created_at, updated_at) VALUES (1, 'a', 't', 'p', '` + now + `', '` + now + `')`,
+		`INSERT INTO pursuits (id, slug, idea_id, person, created_at) VALUES (1, 'b', 1, 'p', '` + now + `')`,
+		`INSERT INTO changes (id, pursuit_id, name, capability, created_at, updated_at) VALUES (1, 1, 'x', 'c', '` + now + `', '` + now + `')`,
+		`INSERT INTO runs (id, pursuit_id, change_id, plan_revision, level, state, started_at) VALUES (1, 1, 1, 1, 0, 'working', '` + now + `')`,
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, q := range map[string]string{
+		"verdict maybe":    `INSERT INTO run_outcomes (run_id, item, verdict, commit_sha, vouched_by, at) VALUES (1, 1, 'maybe', 'c', 'v', '` + now + `')`,
+		"empty vouched_by": `INSERT INTO run_outcomes (run_id, item, verdict, commit_sha, vouched_by, at) VALUES (1, 1, 'passed', 'c', '', '` + now + `')`,
+		"item zero":        `INSERT INTO run_outcomes (run_id, item, verdict, commit_sha, vouched_by, at) VALUES (1, 0, 'passed', 'c', 'v', '` + now + `')`,
+		"level four":       `INSERT INTO runs (pursuit_id, change_id, plan_revision, level, state, started_at) VALUES (1, 1, 1, 4, 'working', '` + now + `')`,
+		"no revision":      `INSERT INTO runs (pursuit_id, change_id, level, state, started_at) VALUES (1, 1, 1, 'working', '` + now + `')`,
+		"finding by owner": `INSERT INTO run_findings (run_id, check_name, level, text, said_by, at) VALUES (1, 'c', 'l', 't', 'physa', '` + now + `')`,
+	} {
+		if _, err := s.db.Exec(q); err == nil {
+			t.Errorf("%s was accepted, want refused", name)
+		}
+	}
+	if _, err := s.db.Exec(`INSERT INTO run_outcomes (run_id, item, verdict, commit_sha, vouched_by, at) VALUES (1, 1, 'judged', 'c', 'v', ?)`, now); err != nil {
+		t.Errorf("a valid outcome was refused: %v", err)
 	}
 }

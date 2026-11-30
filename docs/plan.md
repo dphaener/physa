@@ -21,4 +21,4 @@ The open parts, in no fixed order:
 - How a signal is read and resolved, and by what (core item 10), with and without earned release.
 - How a team plugs in its own workflow, and what Physa needs back from it to keep the core true.
 - Sharing ideas and pursuits between people.
-- How agents run the work (harnesses), and the views.
+- How agents run the work (harnesses), and the views. Run records and their API methods exist (03 §23); starting runs, the loop, gates and Needs you do not.

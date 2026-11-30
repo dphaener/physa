@@ -26,5 +26,5 @@ Because: they are what an agent most needs, and which decisions and questions be
 
 ### Index and slice answer in under 50 ms
 `fifty-ms` · from docs/architecture/01-map-and-slice.md
-`physa map index` and `physa map slice` answer in under 50 ms on a generated map of 100 capabilities, enforced by a test.
+`physa map index` and `physa map slice` answer in under 50 ms on a generated map of 100 capabilities, enforced by benchmarks that CI's latency job checks.
 Because: Rhiza only got its speed target after the pain.

@@ -1,5 +1,5 @@
 ---
-promise: Teams bring their own agent workflows, skills and agents, and Physa hosts them.
+promise: Teams bring the harness they already have, and it works with Physa unchanged once it meets Physa's contract.
 stewards: [dphaener]
 ---
 

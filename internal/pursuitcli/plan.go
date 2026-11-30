@@ -16,7 +16,6 @@ import (
 	"github.com/dphaener/physa/internal/evidencecli"
 	"github.com/dphaener/physa/internal/ideacli"
 	"github.com/dphaener/physa/internal/output"
-	"github.com/dphaener/physa/internal/plan"
 	"github.com/dphaener/physa/internal/tokens"
 )
 
@@ -161,7 +160,7 @@ func (p pursuits) planShow(args []string, history, asJSON bool, stdout, stderr i
 	return 0
 }
 
-func changeText(c plan.Change) string {
+func changeText(c client.ChangeOut) string {
 	list := func(items []string) string {
 		if len(items) == 0 {
 			return "none"

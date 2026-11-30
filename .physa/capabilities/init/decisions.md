@@ -48,7 +48,7 @@ Rejected:
 
 ### Init never cuts its sources
 `init-no-cut` · decided by dphaener, in their words · 2026-11-23 · from docs/architecture/02-init-and-learning.md
-Every doc, PR title, PR body, review comment and change an init session reads reaches it whole. Init has no appetite to fit them into: it shows what the rest of the run should spend and asks before its large spend (`init-appetite`).
+Every doc, PR title, PR body, review comment and change an init session reads reaches it whole. Init has no appetite to fit them into; a person who wants a bound gives the run a cap instead (`init-appetite`).
 Because: "This process is important, nothing should get cut. People might have to just bite the bullet on appetite."
 Rejected:
 - Fitting sources to a fixed input budget, cutting docs by section and capping PR bodies and comments: on nebari it left out 94% of the docs.

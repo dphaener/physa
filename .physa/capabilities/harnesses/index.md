@@ -5,7 +5,7 @@ stewards: [dphaener]
 
 # Harnesses
 
-Harnesses are the agent workflows teams bring and Physa hosts. This covers how a harness is installed, how its roles map onto the engine's four kinds, and the line between what a harness's files promise and what the engine enforces.
+A harness is a team's workflow for building and checking changes: whatever meets Physa's contract, bound by a file in the team's repo. This covers the contract (what Physa calls and what a harness reports), the levels a team can take, and the line between a harness's business and the structure Physa enforces.
 
 - [Rules](rules.md)
 - [Decisions](decisions.md)

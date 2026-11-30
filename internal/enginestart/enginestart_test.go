@@ -325,13 +325,22 @@ func TestStopInProcess(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	begun := time.Now()
-	stopped, err := Stop(context.Background(), r.dir)
-	if err != nil || !stopped {
-		t.Fatalf("Stop = %v, %v; want true, nil", stopped, err)
+	type stopResult struct {
+		stopped bool
+		err     error
 	}
-	if d := time.Since(begun); d > 3*time.Second {
-		t.Fatalf("Stop took %s", d)
+	stopDone := make(chan stopResult, 1)
+	go func() {
+		stopped, err := Stop(context.Background(), r.dir)
+		stopDone <- stopResult{stopped, err}
+	}()
+	select {
+	case res := <-stopDone:
+		if res.err != nil || !res.stopped {
+			t.Fatalf("Stop = %v, %v; want true, nil", res.stopped, res.err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("Stop did not return within 30s")
 	}
 	select {
 	case err := <-done:

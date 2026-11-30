@@ -129,12 +129,14 @@ func mustDial(t *testing.T, socket string) *client.Client {
 }
 
 func TestStatus(t *testing.T) {
+	before := time.Now().Truncate(time.Second) // the engine writes whole seconds
 	r := start(t, newDir(t), 0)
 	c := mustDial(t, r.paths.Socket)
 	var raw json.RawMessage
 	if err := call(c, "engine.status", &raw); err != nil {
 		t.Fatal(err)
 	}
+	after := time.Now()
 	if !strings.Contains(string(raw), `"repos":[]`) {
 		t.Errorf("repos is not [] in %s", raw)
 	}
@@ -146,8 +148,10 @@ func TestStatus(t *testing.T) {
 		t.Errorf("status = %+v, want pid %d, api_revision 1, version test", s, os.Getpid())
 	}
 	at, err := time.Parse(time.RFC3339, s.StartedAt)
-	if err != nil || !strings.HasSuffix(s.StartedAt, "Z") || time.Since(at) > time.Minute {
-		t.Errorf("started_at = %q (%v), want a recent RFC 3339 UTC time", s.StartedAt, err)
+	if err != nil || !strings.HasSuffix(s.StartedAt, "Z") {
+		t.Errorf("started_at = %q (%v), want an RFC 3339 UTC time", s.StartedAt, err)
+	} else if !between(at, before, after) {
+		t.Errorf("started_at = %s, want it within %s, while the engine was started", s.StartedAt, window(before, after))
 	}
 	var list []api.MethodSummary
 	if err := call(c, "api.list", &list); err != nil {
@@ -275,19 +279,36 @@ func TestStop(t *testing.T) {
 	}
 }
 
-// awaitIdleExit requires Run to return nil no sooner than idle after from,
-// and within 5s.
-func awaitIdleExit(t *testing.T, r *running, from time.Time, idle time.Duration) {
+// between reports whether at is neither before before nor after after.
+func between(at, before, after time.Time) bool {
+	return !at.Before(before) && !at.After(after)
+}
+
+// window names [before, after] in UTC, without the monotonic reading.
+func window(before, after time.Time) string {
+	return "[" + before.UTC().Format(time.RFC3339Nano) + ", " + after.UTC().Format(time.RFC3339Nano) + "]"
+}
+
+// awaitIdleExit requires the engine to exit idle: Run returns nil within 5s,
+// the socket is gone and, unless idle is nil, idle has already fired. The
+// caller starts idle, set to the time the engine must stay up, before the
+// activity that time is counted from. So a right engine always exits after
+// idle fires, however slow the machine: a stall only gives it longer to fire.
+func awaitIdleExit(t *testing.T, r *running, idle *time.Timer) {
 	t.Helper()
 	err, ok := r.result(5 * time.Second)
 	if !ok {
 		t.Fatal("the engine did not exit idle within 5s")
 	}
+	if idle != nil {
+		select {
+		case <-idle.C:
+		default:
+			t.Error("the engine exited before its idle time")
+		}
+	}
 	if err != nil {
 		t.Errorf("Run = %v, want nil", err)
-	}
-	if took := time.Since(from); took < idle {
-		t.Errorf("exited after %v, before its idle %v", took, idle)
 	}
 	if _, err := os.Lstat(r.paths.Socket); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("socket still there: %v", err)
@@ -296,8 +317,9 @@ func awaitIdleExit(t *testing.T, r *running, from time.Time, idle time.Duration)
 
 func TestIdleExit(t *testing.T) {
 	const idle = 200 * time.Millisecond
+	stay := time.NewTimer(idle)    // before the engine starts, so before it counts
 	r := start(t, newDir(t), idle) // start's client has disconnected
-	awaitIdleExit(t, r, time.Now(), idle/2)
+	awaitIdleExit(t, r, stay)
 }
 
 func TestClientKeepsUp(t *testing.T) {
@@ -318,8 +340,9 @@ func TestClientKeepsUp(t *testing.T) {
 		c.Close()
 		t.Fatalf("the engine exited with a client connected: %v", r.err)
 	}
+	stay := time.NewTimer(idle) // before the close the engine counts from
 	c.Close()
-	awaitIdleExit(t, r, time.Now(), idle/2)
+	awaitIdleExit(t, r, stay)
 }
 
 func TestLongPath(t *testing.T) {
@@ -455,6 +478,7 @@ func TestEventsMethod(t *testing.T) {
 	if list, err := repos.List(dir); err != nil || len(list) != 1 || list[0] != repo {
 		t.Errorf("registered repos = %v (%v), want [%s]", list, err, repo)
 	}
+	before := time.Now().Truncate(time.Second) // the engine writes whole seconds
 	if err := callWith(c, "test.event", map[string]any{"repo": repo}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -462,14 +486,17 @@ func TestEventsMethod(t *testing.T) {
 	if err := callWith(c, "engine.events", map[string]any{"repo": filepath.Join(repo, "."), "limit": 5}, &evs); err != nil {
 		t.Fatal(err)
 	}
+	after := time.Now()
 	if len(evs) != 1 {
 		t.Fatalf("events = %+v, want one", evs)
 	}
 	ev := evs[0]
 	at, err := time.Parse(time.RFC3339, ev.At)
 	if ev.Kind != "test.happened" || ev.Subject != "test" || ev.Person != "ann" || string(ev.Data) != `{"n":1}` ||
-		err != nil || !strings.HasSuffix(ev.At, "Z") || time.Since(at) > time.Minute {
+		err != nil || !strings.HasSuffix(ev.At, "Z") {
 		t.Errorf("event = %+v (%v)", ev, err)
+	} else if !between(at, before, after) {
+		t.Errorf("event at = %s, want it within %s, while test.event was called", ev.At, window(before, after))
 	}
 }
 
@@ -564,7 +591,7 @@ func TestIdleWaitsForIntent(t *testing.T) {
 		t.Fatalf("the engine exited idle with an intent pending: %v", r.err)
 	}
 	free()
-	awaitIdleExit(t, r, time.Now(), 0)
+	awaitIdleExit(t, r, nil)
 	if n := storeCount(t, repo, `SELECT count(*) FROM intents WHERE kind = 'test.block' AND state = 'done'`); n != 1 {
 		t.Errorf("%d test.block intents done, want 1", n)
 	}
@@ -583,7 +610,7 @@ func TestIdleCountsTimer(t *testing.T) {
 			}
 			return tx.Event("test.timer_set", "timer", 0, "", nil)
 		})})
-	set := time.Now()
+	due := time.NewTimer(600 * time.Millisecond) // before the timer is set, so it is due no sooner
 	c, err := dial(r.paths.Socket)
 	if err != nil {
 		t.Fatal(err)
@@ -593,10 +620,7 @@ func TestIdleCountsTimer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, done := r.result(time.Until(set.Add(500 * time.Millisecond))); done {
-		t.Fatalf("the engine exited idle with a timer due within its idle: %v", r.err)
-	}
-	awaitIdleExit(t, r, set, 600*time.Millisecond)
+	awaitIdleExit(t, r, due) // 600ms, past its idle of 400ms: the timer kept it up
 	if n := storeCount(t, repo, `SELECT count(*) FROM events WHERE kind = 'test.rang'`); n != 1 {
 		t.Errorf("%d test.rang events, want 1", n)
 	}

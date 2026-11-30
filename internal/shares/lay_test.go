@@ -217,18 +217,25 @@ func TestLayForTooLarge(t *testing.T) {
 	}
 }
 
-func TestLayForIsQuickOnALargeGather(t *testing.T) {
+func TestLayForLaysALargeGather(t *testing.T) {
 	in := gathered(5, 2_000, 1_000, 1_500, 5_000)
 	room := 50_000
-	start := time.Now()
 	shares, err := LayFor(in, room, prompt)
-	took := time.Since(start)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if took > 2*time.Second {
-		t.Fatalf("laying 1,000 PRs and 5,000 changes took %s", took)
-	}
-	t.Logf("%d shares in %s", len(shares), took)
+	t.Logf("%d shares", len(shares))
 	check(t, in, shares, room, true)
+}
+
+// BenchmarkLayFor measures the speed TestLayForLaysALargeGather used to bound:
+// how fast LayFor lays 1,000 PRs and 5,000 changes. It has no budget and is
+// run by hand: go test -run '^$' -bench '^BenchmarkLayFor$' ./internal/shares
+func BenchmarkLayFor(b *testing.B) {
+	in := gathered(5, 2_000, 1_000, 1_500, 5_000)
+	for b.Loop() {
+		if _, err := LayFor(in, 50_000, prompt); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

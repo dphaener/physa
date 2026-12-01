@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dphaener/physa/internal/adapter"
@@ -591,46 +592,54 @@ func TestRunSplitWithAFileInNoPartIsFixed(t *testing.T) {
 	}
 }
 
-// (f) No more than Concurrency sessions run at once.
+// (f) No more than Concurrency sessions run at once. The test runs in a
+// synctest bubble: once Concurrency sessions have started and every
+// goroutine of the walk is blocked (the sessions on the gate, Run on a free
+// slot), no other session has started, with no wait for a time in which an
+// extra one might start.
 func TestRunNeverMoreThanConcurrencyAtOnce(t *testing.T) {
-	var list []areas.AreaRecord
-	replies := map[string][]string{}
-	for _, n := range []string{"a", "b", "c", "d", "e", "f", "g"} {
-		list = append(list, areas.AreaRecord{Name: "area-" + n, Promise: "P.", Files: []string{"src/" + n + ".go"}})
-		replies["area-"+n] = []string{`{"capabilities":[{"name":"cap-` + n + `","promise":"P.","sources":["src/` + n + `.go"],"tests":[],"docs":[]}]}`}
-	}
-	f := &fakeAgent{reply: answers(replies), gate: make(chan struct{}), started: make(chan struct{}, len(list))}
-	st, s := setup(t, f, list)
-	done := make(chan error)
-	go func() {
-		_, err := Run(context.Background(), st, s)
-		done <- err
-	}()
-	for range Concurrency {
-		<-f.started
-	}
-	select {
-	case <-f.started:
-		t.Error("a session started beyond Concurrency while the others ran")
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(f.gate)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if f.most != Concurrency {
-		t.Errorf("%d sessions ran at once, want %d", f.most, Concurrency)
-	}
-	rec, _ := load(t, st)
-	ownedOnce(t, rec, list)
-	for i, c := range rec.Capabilities {
-		if c.Area != list[i].Name {
-			t.Errorf("capability %d is of %s, want stored order", i, c.Area)
+	synctest.Test(t, func(t *testing.T) {
+		var list []areas.AreaRecord
+		replies := map[string][]string{}
+		for _, n := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+			list = append(list, areas.AreaRecord{Name: "area-" + n, Promise: "P.", Files: []string{"src/" + n + ".go"}})
+			replies["area-"+n] = []string{`{"capabilities":[{"name":"cap-` + n + `","promise":"P.","sources":["src/` + n + `.go"],"tests":[],"docs":[]}]}`}
 		}
-	}
-	if len(f.specs) != len(list) {
-		t.Errorf("%d sessions, want %d", len(f.specs), len(list))
-	}
+		f := &fakeAgent{reply: answers(replies), gate: make(chan struct{}), started: make(chan struct{}, len(list))}
+		st, s := setup(t, f, list)
+		done := make(chan error, 1)
+		go func() {
+			_, err := Run(context.Background(), st, s)
+			done <- err
+		}()
+		for range Concurrency {
+			<-f.started // Too few starting blocks the bubble, which synctest fails as a deadlock.
+		}
+		synctest.Wait() // Every session started is held at the gate, and Run waits for a slot.
+		f.mu.Lock()
+		started, running := len(f.specs), f.running
+		f.mu.Unlock()
+		if started != Concurrency || running != Concurrency {
+			t.Errorf("%d sessions started and %d ran while the gate held them, want %d: a session ran beyond Concurrency", started, running, Concurrency)
+		}
+		close(f.gate)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if f.most != Concurrency {
+			t.Errorf("%d sessions ran at once, want %d", f.most, Concurrency)
+		}
+		rec, _ := load(t, st)
+		ownedOnce(t, rec, list)
+		for i, c := range rec.Capabilities {
+			if c.Area != list[i].Name {
+				t.Errorf("capability %d is of %s, want stored order", i, c.Area)
+			}
+		}
+		if len(f.specs) != len(list) {
+			t.Errorf("%d sessions, want %d", len(f.specs), len(list))
+		}
+	})
 }
 
 // (g) A name two areas take is numbered in area order, whichever session

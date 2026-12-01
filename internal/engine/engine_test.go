@@ -55,8 +55,9 @@ func start(t *testing.T, dir string, idle time.Duration) *running {
 	return startWith(t, Options{Env: os.Environ(), Dir: dir, Idle: idle})
 }
 
-// startWith is start with every option; Version is always "test".
-func startWith(t *testing.T, o Options) *running {
+// launch runs an engine without connecting to it; Version is always "test".
+// Cleanup cancels it and waits for Run to return.
+func launch(t *testing.T, o Options) *running {
 	t.Helper()
 	p, err := PathsIn(o.Dir)
 	if err != nil {
@@ -72,9 +73,16 @@ func startWith(t *testing.T, o Options) *running {
 			t.Error("Run did not return after its context was cancelled")
 		}
 	})
+	return r
+}
+
+// startWith is start with every option launch takes.
+func startWith(t *testing.T, o Options) *running {
+	t.Helper()
+	r := launch(t, o)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if c, err := dial(p.Socket); err == nil {
+		if c, err := dial(r.paths.Socket); err == nil {
 			var s Status
 			err = call(c, "engine.status", &s)
 			c.Close()
@@ -126,6 +134,148 @@ func mustDial(t *testing.T, socket string) *client.Client {
 	}
 	t.Cleanup(func() { c.Close() })
 	return c
+}
+
+// gateKind is the kind of the intent a gate holds an engine up with.
+const gateKind = "test.gate"
+
+// gate holds a short-idle engine up from before it starts until the test has
+// its own connection open. The engine counts its idle time from the moment it
+// is made, so without the gate a slow test connects to an engine that has
+// already exited. The gate is a repo registered before the engine starts,
+// whose store already holds a pending intent that the engine's Do does not
+// finish until open: the engine is pending while it opens the repo, and then
+// for as long as the intent is.
+type gate struct {
+	repo     string
+	release  chan struct{} // closed to let the engine's Do return
+	recorded chan struct{} // closed as the engine records the intent done
+	once     sync.Once
+}
+
+// GateOutput is test.gate's output.
+type GateOutput struct {
+	Pending int `json:"pending" desc:"The gate repo's pending intents."`
+}
+
+// startGated is startWith behind a gate. With no Env, git runs with the gate
+// repo's settings directory. The gate adds the intent kind test.gate and the
+// method test.gate to o.
+func startGated(t *testing.T, o Options) (*running, *gate) {
+	t.Helper()
+	repo, env := gitRepoEnv(t)
+	if o.Env == nil {
+		o.Env = env
+	}
+	g := &gate{repo: repo, release: make(chan struct{}), recorded: make(chan struct{})}
+	t.Cleanup(g.free)
+	if err := configdir.Ensure(o.Dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repos.Add(o.Dir, repo); err != nil {
+		t.Fatal(err)
+	}
+	g.seed(t)
+	var recorded sync.Once
+	o.State.Intents = append(slices.Clip(o.State.Intents), state.IntentKind{Name: gateKind, Repeat: gateRepeat,
+		Do: func(ctx context.Context, _ state.Intent) (string, error) {
+			select {
+			case <-g.release:
+				return "open", nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		},
+		Record: func(*state.Tx, state.Intent, string) error {
+			recorded.Do(func() { close(g.recorded) })
+			return nil
+		}})
+	methods := o.Methods
+	o.Methods = func(get func(context.Context, string) (*state.State, error)) []api.Method {
+		var out []api.Method
+		if methods != nil {
+			out = methods(get)
+		}
+		return append(out, api.Define("test.gate", "Waits until the gate's intent is recorded done, then counts the gate repo's pending intents.", nil, `{}`, `{"pending":0}`,
+			func(ctx context.Context, _ *api.Conn, _ struct{}) (GateOutput, error) {
+				select {
+				case <-g.recorded:
+				case <-ctx.Done():
+					return GateOutput{}, ctx.Err()
+				}
+				st, err := get(ctx, g.repo)
+				if err != nil {
+					return GateOutput{}, err
+				}
+				// Record runs before its command commits and the state counts
+				// its intents again. The loop takes this empty command only
+				// after that one is finished, so the count below is the new one.
+				if err := st.Submit(ctx, func(*state.Tx) error { return nil }); err != nil {
+					return GateOutput{}, err
+				}
+				return GateOutput{Pending: st.PendingIntents()}, nil
+			}))
+	}
+	return startWith(t, o), g
+}
+
+const gateRepeat = "It only waits, so doing it twice changes nothing."
+
+// seed leaves one pending gate intent in the repo's store, with no engine
+// running: a State whose Do for the kind never finishes takes the intent and
+// is closed, which cuts the Do short without recording an outcome.
+func (g *gate) seed(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sd := filepath.Join(g.repo, ".git", "physa")
+	st, err := store.Open(ctx, sd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := state.Open(st, state.Options{StoreDir: sd, Intents: []state.IntentKind{{Name: gateKind, Repeat: gateRepeat,
+		Do: func(ctx context.Context, _ state.Intent) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		}}}})
+	if err != nil {
+		t.Fatal(errors.Join(err, st.Close()))
+	}
+	err = s.Submit(ctx, func(tx *state.Tx) error {
+		id, err := tx.Intent(gateKind, nil)
+		if err != nil {
+			return err
+		}
+		return tx.Event("test.gated", "intent", id, "", nil)
+	})
+	if err = errors.Join(err, s.Close(ctx), st.Close()); err != nil {
+		t.Fatalf("seeding the gate's intent: %v", err)
+	}
+	if n := storeCount(t, g.repo, `SELECT count(*) FROM intents WHERE kind = ? AND state = 'pending'`, gateKind); n != 1 {
+		t.Fatalf("%d pending gate intents seeded, want 1", n)
+	}
+}
+
+// free lets the gate's intent finish; again does nothing.
+func (g *gate) free() { g.once.Do(func() { close(g.release) }) }
+
+// open opens the gate over c, the test's own open connection, and returns
+// once the engine has recorded the gate's intent done and counts none pending
+// for it: from here only what the test itself set up keeps the engine up. The
+// engine's last activity may be older than its idle time by now, so the
+// caller's next call or disconnect on c is what the engine counts idle from.
+func (g *gate) open(t *testing.T, c *client.Client) {
+	t.Helper()
+	g.free()
+	var out GateOutput
+	if err := call(c, "test.gate", &out); err != nil {
+		c.Close()
+		t.Fatalf("the engine did not record the gate's intent done: %v", err)
+	}
+	if out.Pending != 0 {
+		c.Close()
+		t.Fatalf("%d gate intents pending after the gate opened, want 0", out.Pending)
+	}
 }
 
 func TestStatus(t *testing.T) {
@@ -317,18 +467,41 @@ func awaitIdleExit(t *testing.T, r *running, idle *time.Timer) {
 
 func TestIdleExit(t *testing.T) {
 	const idle = 200 * time.Millisecond
-	stay := time.NewTimer(idle)    // before the engine starts, so before it counts
-	r := start(t, newDir(t), idle) // start's client has disconnected
-	awaitIdleExit(t, r, stay)
-}
-
-func TestClientKeepsUp(t *testing.T) {
-	const idle = 200 * time.Millisecond
-	r := start(t, newDir(t), idle)
+	r, g := startGated(t, Options{Dir: newDir(t), Idle: idle})
 	c, err := dial(r.paths.Socket)
 	if err != nil {
 		t.Fatal(err)
 	}
+	g.open(t, c)
+	stay := time.NewTimer(idle) // before the close the engine counts from
+	c.Close()                   // nobody is connected and nothing is pending
+	awaitIdleExit(t, r, stay)
+}
+
+// An engine that has never had a repo or a client exits idle too. Nothing
+// connects, so a slow machine can't make the test too late to connect.
+func TestIdleExitWithoutRepo(t *testing.T) {
+	const idle = 200 * time.Millisecond
+	dir := newDir(t)
+	stay := time.NewTimer(idle) // before the engine starts, so before it counts
+	r := launch(t, Options{Env: os.Environ(), Dir: dir, Idle: idle})
+	if _, ok := r.result(30 * time.Second); !ok {
+		t.Fatal("an engine with no repo did not exit idle within 30s")
+	}
+	awaitIdleExit(t, r, stay)
+	if list, err := repos.List(dir); err != nil || len(list) != 0 {
+		t.Errorf("registered repos = %v (%v), want none", list, err)
+	}
+}
+
+func TestClientKeepsUp(t *testing.T) {
+	const idle = 200 * time.Millisecond
+	r, g := startGated(t, Options{Dir: newDir(t), Idle: idle})
+	c, err := dial(r.paths.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.open(t, c) // from here only the client keeps the engine up
 	if _, done := r.result(4 * idle); done {
 		c.Close()
 		t.Fatalf("the engine exited with a client connected: %v", r.err)
@@ -570,7 +743,7 @@ func TestIdleWaitsForIntent(t *testing.T) {
 				return "", ctx.Err()
 			}
 		}}
-	r := startWith(t, Options{Env: env, Dir: newDir(t), Idle: idle, State: state.Options{Intents: []state.IntentKind{block}},
+	r, g := startGated(t, Options{Env: env, Dir: newDir(t), Idle: idle, State: state.Options{Intents: []state.IntentKind{block}},
 		Methods: submitting("test.intent", func(tx *state.Tx) error {
 			id, err := tx.Intent("test.block", nil)
 			if err != nil {
@@ -586,6 +759,7 @@ func TestIdleWaitsForIntent(t *testing.T) {
 		c.Close()
 		t.Fatal(err)
 	}
+	g.open(t, c) // from here only the test.block intent keeps the engine up
 	c.Close()
 	if _, done := r.result(3 * idle); done {
 		t.Fatalf("the engine exited idle with an intent pending: %v", r.err)
@@ -603,18 +777,25 @@ func TestIdleCountsTimer(t *testing.T) {
 	ring := state.TimerKind{Name: "test.ring", Fire: func(tx *state.Tx, tm state.Timer) error {
 		return tx.Event("test.rang", "timer", tm.ID, "", nil)
 	}}
-	r := startWith(t, Options{Env: env, Dir: newDir(t), Idle: idle, State: state.Options{Timers: []state.TimerKind{ring}},
+	r, g := startGated(t, Options{Env: env, Dir: newDir(t), Idle: idle, State: state.Options{Timers: []state.TimerKind{ring}},
 		Methods: submitting("test.timer", func(tx *state.Tx) error {
 			if err := tx.SetTimer("test.ring", "once", tx.Now().Add(600*time.Millisecond), nil); err != nil {
 				return err
 			}
 			return tx.Event("test.timer_set", "timer", 0, "", nil)
 		})})
-	due := time.NewTimer(600 * time.Millisecond) // before the timer is set, so it is due no sooner
 	c, err := dial(r.paths.Socket)
 	if err != nil {
 		t.Fatal(err)
 	}
+	g.open(t, c) // from here only the timer, once set, keeps the engine up
+	// Open the repo first: a slow first open inside test.timer would let due
+	// fire before the timer is even set, and due could then catch nothing.
+	if err := callWith(c, "engine.events", map[string]any{"repo": repo}, nil); err != nil {
+		c.Close()
+		t.Fatal(err)
+	}
+	due := time.NewTimer(600 * time.Millisecond) // before the timer is set, so it is due no sooner
 	err = callWith(c, "test.timer", map[string]any{"repo": repo}, nil)
 	c.Close()
 	if err != nil {

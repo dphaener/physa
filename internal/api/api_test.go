@@ -357,9 +357,14 @@ func TestServerClose(t *testing.T) {
 }
 
 func TestCloseHungClient(t *testing.T) {
-	socket, srv := serve(t, api.Hooks{})
+	connected := make(chan struct{}, 1)
+	socket, srv := serve(t, api.Hooks{Connected: func() { connected <- struct{}{} }})
 	rawDial(t, socket, api.Subprotocol) // Never read: it cannot answer the close handshake.
-	time.Sleep(50 * time.Millisecond)   // Let the server register the connection.
+	select {
+	case <-connected: // The server has registered the connection.
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server did not report the connection (its Connected hook) within 5s")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	closed := make(chan error, 1)

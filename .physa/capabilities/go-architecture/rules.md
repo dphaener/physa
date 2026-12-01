@@ -119,8 +119,8 @@ Because: tests can then reach the unexported seams they pass fakes through, and 
 
 ### Tests never depend on the wall clock
 `no-wall-clock` · from docs/research/go-architecture.md
-Tests never sleep to wait for something, and the default run has no timing thresholds. A test waits on a signal, or polls with a deadline. Speed is measured by benchmarks.
-Because: a timing threshold passes on a quiet laptop and fails under the race detector or on a loaded runner.
+Tests never sleep to wait for something, and the default run has no timing thresholds. A test waits on a signal, or polls with a deadline. Speed is measured by benchmarks. Only three waits are excepted: the two in `TestClientKeepsUp` and the one in `TestIdleWaitsForIntent` (`internal/engine`), each of which lets real time pass the engine's idle limit and then checks that it's still up. Any other needs the owner's yes.
+Because: a timing threshold passes on a quiet laptop and fails under the race detector or on a loaded runner. The engine counts idle time on the real clock, and slowness alone can't make a correct engine fail the three excepted waits (#62).
 
 ### Every exported name is documented
 `document-exports` · from docs/research/go-architecture.md

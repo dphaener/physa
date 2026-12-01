@@ -434,55 +434,70 @@ func TestSessionGoodResultNonZeroExit(t *testing.T) {
 	}
 }
 
+// interruptible is the script of a fake agent that writes mark and exits when
+// it is sent an interrupt. It sets its trap first, then runs body, then sleeps
+// 60s in the background and waits, so the shell runs the trap as soon as the
+// interrupt comes; the trap ends the sleep too. A kill cannot run the trap, so
+// the mark tells a cancel's interrupt from WaitDelay's kill.
+func interruptible(mark, body string) string {
+	return "#!/bin/sh\ntrap 'echo got > \"" + mark + "\"; kill $! 2>/dev/null; exit 0' INT\n" +
+		body + "sleep 60 >/dev/null 2>&1 &\nwait\n"
+}
+
+// waitAfterCancel runs sess.Wait in a goroutine and returns its error, and
+// fails the test if Wait has not returned within 30s. That is under the fake
+// agent's 60s sleep, so the fake ending by itself cannot pass for the cancel.
+func waitAfterCancel(t *testing.T, sess adapter.Session) error {
+	t.Helper()
+	errc := make(chan error, 1)
+	go func() {
+		_, err := sess.Wait()
+		errc <- err
+	}()
+	select {
+	case err := <-errc:
+		return err
+	case <-time.After(30 * time.Second):
+		t.Fatal("Wait did not return within 30s of the cancel")
+		return nil
+	}
+}
+
+// TestSessionCancel proves a cancel ends the session by sending the agent an
+// interrupt: the fake writes its mark only on an interrupt, so a session ended
+// by WaitDelay's kill fails here, as does one that only the fake's own 60s
+// sleep would end.
 func TestSessionCancel(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake agent is a shell script")
 	}
 	dir := t.TempDir()
-	cmd := fakeCommand(t, dir, "#!/bin/sh\ncat > /dev/null\nexec sleep 60\n")
+	mark, ready := filepath.Join(dir, "interrupted"), filepath.Join(dir, "ready")
+	cmd := fakeCommand(t, dir, interruptible(mark, "cat > /dev/null\necho ready > \""+ready+"\"\n"))
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	sess, err := (&Adapter{Command: cmd, Env: testEnv()}).Start(ctx, adapter.Spec{Prompt: "p"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cancel()
-	start := time.Now()
-	_, err = sess.Wait()
-	if !errors.Is(err, context.Canceled) || !errors.Is(err, adapter.ErrFailed) {
-		t.Fatalf("err = %v, want ErrFailed and context.Canceled", err)
-	}
-	if d := time.Since(start); d > 10*time.Second {
-		t.Errorf("Wait took %v after cancel", d)
-	}
-}
-
-func TestSessionCancelSendsInterrupt(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("the fake agent is a shell script")
-	}
-	dir := t.TempDir()
-	mark := filepath.Join(dir, "interrupted")
-	script := "#!/bin/sh\ntrap 'echo got > " + mark + "; exit 0' INT\ncat > /dev/null\necho ready > " + filepath.Join(dir, "ready") + "\nsleep 60 >/dev/null 2>&1 &\nwait\n"
-	cmd := fakeCommand(t, dir, script)
-	ctx, cancel := context.WithCancel(context.Background())
-	sess, err := (&Adapter{Command: cmd, Env: testEnv()}).Start(ctx, adapter.Spec{Prompt: "p"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 500; i++ {
-		if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
+	// Cancel only once the trap is set, or the interrupt could come first.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
 			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the fake agent did not write its ready file within 30s")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	cancel()
-	if _, err = sess.Wait(); !errors.Is(err, context.Canceled) || !errors.Is(err, adapter.ErrFailed) {
+	if err := waitAfterCancel(t, sess); !errors.Is(err, context.Canceled) || !errors.Is(err, adapter.ErrFailed) {
 		t.Fatalf("err = %v, want ErrFailed and context.Canceled", err)
 	}
 	if _, err := os.Stat(mark); err != nil {
-		t.Errorf("the agent was not sent an interrupt: %v", err)
+		t.Errorf("the agent was not sent an interrupt: %v, want its mark file", err)
 	}
 }
 
@@ -578,15 +593,19 @@ func TestSessionUsageCallbackMatchesResult(t *testing.T) {
 	}
 }
 
+// TestSessionUsageCancelAtLimit proves a cancel from the usage callback ends
+// the session by an interrupt, as TestSessionCancel does for a cancel from
+// outside. The fake's trap is its first line, before the stream that triggers
+// the cancel.
 func TestSessionUsageCancelAtLimit(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake agent is a shell script")
 	}
 	dir := t.TempDir()
+	mark := filepath.Join(dir, "interrupted")
 	write(t, filepath.Join(dir, "stream"), asstA1+"\n"+asstB+"\n")
-	script := "#!/bin/sh\ncat > /dev/null\ncat '" + dir + "/stream'\nexec sleep 60\n"
-	cmd := fakeCommand(t, dir, script)
+	cmd := fakeCommand(t, dir, interruptible(mark, "cat > /dev/null\ncat '"+dir+"/stream'\n"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	const limit = 10
@@ -599,13 +618,11 @@ func TestSessionUsageCancelAtLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
-	_, err = sess.Wait()
-	if !errors.Is(err, adapter.ErrFailed) || !errors.Is(err, context.Canceled) {
+	if err := waitAfterCancel(t, sess); !errors.Is(err, adapter.ErrFailed) || !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want ErrFailed and context.Canceled", err)
 	}
-	if d := time.Since(start); d > 10*time.Second {
-		t.Errorf("Wait took %v after cancel", d)
+	if _, err := os.Stat(mark); err != nil {
+		t.Errorf("the agent was not sent an interrupt: %v, want its mark file", err)
 	}
 }
 

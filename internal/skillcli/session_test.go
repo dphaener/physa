@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dphaener/physa/internal/command"
@@ -158,19 +159,30 @@ func TestSessionPrintsNothingWhenCurrentFails(t *testing.T) {
 	}
 }
 
+// TestSessionPrintsNothingWhenCurrentBlocksPastTheDeadline runs in a synctest
+// bubble because only time tells the run's own deadline from defaultDeadline:
+// both end the call with nothing printed. The bubble's clock is fake and moves
+// only when every goroutine in it is durably blocked; git running as a
+// subprocess is not such a block, so the clock stands still while it runs and
+// the call ends on the fake clock exactly at the deadline that applied.
 func TestSessionPrintsNothingWhenCurrentBlocksPastTheDeadline(t *testing.T) {
 	t.Parallel()
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	cur := func(string, string, []string) (string, string, error) { <-release; return "p", "c", nil }
-	start := time.Now()
-	code, out, errs := sessionEnv{wd: mapRepo(t, 2), session: "sess-1", current: cur, timeout: 100 * time.Millisecond}.run()
-	if code != 0 || out != "" || errs != "" {
-		t.Errorf("code %d, stdout %q, stderr %q", code, out, errs)
-	}
-	if took := time.Since(start); took > 2*time.Second {
-		t.Errorf("took %v with a 100ms deadline", took)
-	}
+	wd := mapRepo(t, 2)
+	const deadline = 100 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		cur := func(string, string, []string) (string, string, error) { <-release; return "p", "c", nil }
+		start := time.Now()
+		code, out, errs := sessionEnv{wd: wd, session: "sess-1", current: cur, timeout: deadline}.run()
+		took := time.Since(start)
+		close(release)
+		if code != 0 || out != "" || errs != "" {
+			t.Errorf("code %d, stdout %q, stderr %q, want code 0 and no output", code, out, errs)
+		}
+		if took != deadline {
+			t.Errorf("the call ended after %v on the bubble's fake clock, want exactly its %v deadline", took, deadline)
+		}
+	})
 }
 
 func TestSessionTakesNoArguments(t *testing.T) {

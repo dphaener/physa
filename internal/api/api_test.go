@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -360,14 +362,119 @@ func TestCloseHungClient(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)   // Let the server register the connection.
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	start := time.Now()
-	err := srv.Close(ctx)
-	if took := time.Since(start); took > 2*time.Second {
-		t.Fatalf("Close took %s with a hung client", took)
+	closed := make(chan error, 1)
+	go func() { closed <- srv.Close(ctx) }()
+	select {
+	case err := <-closed:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Close = %v, want the deadline it was cut short by", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("Close did not return within 30s with a hung client")
 	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Close = %v, want the deadline it was cut short by", err)
+}
+
+// pipeListener is a net.Listener in memory: dial hands Accept one end of a
+// net.Pipe and returns the other. A connection of it blocks on channels
+// only, which is what a synctest bubble needs to move its fake clock.
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newPipeListener() *pipeListener {
+	return &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
 	}
+}
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return pipeAddr{} }
+
+func (l *pipeListener) dial(ctx context.Context) (net.Conn, error) {
+	ours, theirs := net.Pipe()
+	select {
+	case l.conns <- theirs:
+		return ours, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+type pipeAddr struct{}
+
+func (pipeAddr) Network() string { return "pipe" }
+func (pipeAddr) String() string  { return "pipe" }
+
+// TestCloseHungClientEndsAtItsDeadline tells Close's own deadline from the
+// WebSocket library's: with a peer that never answers, the library gives
+// up its close handshake after 5s by itself, and Close would then return
+// the same error as when its context cut it short. Only when Close ends
+// tells the two apart, so the test runs in a synctest bubble over
+// in-memory connections. The bubble's clock is fake and moves only once
+// every goroutine in it is blocked, so the times below are exact and say
+// nothing about the machine: Close ends 200ms after it starts when its
+// context ends it, and 5s after when the library does.
+func TestCloseHungClientEndsAtItsDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const deadline = 200 * time.Millisecond
+		ln := newPipeListener()
+		srv := api.NewServer(api.NewTable(), api.Hooks{})
+		hs := &http.Server{Handler: srv}
+		served := make(chan struct{})
+		go func() {
+			defer close(served)
+			hs.Serve(ln)
+		}()
+		tr := &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return ln.dial(ctx) },
+		}
+		// The bubble waits for its goroutines, so everything is closed
+		// before it ends, on a failure too.
+		defer func() {
+			tr.CloseIdleConnections()
+			hs.Close()
+			ln.Close()
+			<-served
+		}()
+		dialCtx, dialed := context.WithTimeout(context.Background(), 2*time.Second)
+		ws, _, err := websocket.Dial(dialCtx, "ws://physa"+api.Path, &websocket.DialOptions{
+			HTTPClient:   &http.Client{Transport: tr},
+			Subprotocols: []string{api.Subprotocol},
+		})
+		dialed()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ws.CloseNow() // Never read: it cannot answer the close handshake.
+		synctest.Wait()     // The server has registered the connection and waits to read.
+
+		ctx, cancel := context.WithTimeout(context.Background(), deadline)
+		defer cancel()
+		start := time.Now()
+		err = srv.Close(ctx)
+		took := time.Since(start)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Close = %v, want the deadline it was cut short by", err)
+		}
+		if took != deadline {
+			t.Errorf("Close ended after %s on the bubble's fake clock, want exactly its %s deadline (5s is the WebSocket library giving up by itself)", took, deadline)
+		}
+	})
 }
 
 func TestHandlerPanic(t *testing.T) {

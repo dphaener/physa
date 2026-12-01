@@ -146,18 +146,23 @@ func TestDeterministic(t *testing.T) {
 	}
 }
 
-func TestLargeGatherReadsQuickly(t *testing.T) {
+func TestLargeGatherReadsWhole(t *testing.T) {
 	g := synthetic()
-	start := time.Now()
 	in := Of(g, Options{})
-	took := time.Since(start)
-	if took >= time.Second {
-		t.Fatalf("Of took %v", took)
-	}
 	if in.Report.Tokens < 400_000 || len(in.Docs) != 3 || len(in.PRs) != 500 || len(in.Commits) != 1_500 {
 		t.Fatalf("docs %d, prs %d, changes %d, report %+v", len(in.Docs), len(in.PRs), len(in.Commits), in.Report)
 	}
-	t.Logf("read %d tokens whole in %v", in.Report.Tokens, took)
+	t.Logf("read %d tokens whole", in.Report.Tokens)
+}
+
+// BenchmarkOf measures the speed TestLargeGatherReadsWhole used to bound: how
+// fast Of reads a synthetic gather of about 425k tokens. It has no budget and
+// is run by hand: go test -run '^$' -bench '^BenchmarkOf$' ./internal/reading
+func BenchmarkOf(b *testing.B) {
+	g := synthetic()
+	for b.Loop() {
+		Of(g, Options{})
+	}
 }
 
 // synthetic builds a gather of about 425k tokens.

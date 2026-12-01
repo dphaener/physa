@@ -331,17 +331,22 @@ func TestTrackedNotRepo(t *testing.T) {
 func TestChangeTime(t *testing.T) {
 	t.Parallel()
 	r, dir, e := newRepo(t)
+	// Git records whole seconds, so the lower end of the window is cut to the second.
+	before := time.Now().Truncate(time.Second)
 	commit(t, e, dir, "one")
 	commit(t, e, dir, "two")
 	got, err := r.Changes(t.Context(), "HEAD")
+	after := time.Now()
 	if err != nil || len(got) != 2 {
 		t.Fatalf("%v, %v", got, err)
 	}
 	if got[0].Time.IsZero() || got[1].Time.IsZero() || got[0].Time.Before(got[1].Time) {
 		t.Errorf("times = %v, %v; want set, newest first", got[0].Time, got[1].Time)
 	}
-	if time.Since(got[0].Time) > time.Hour {
-		t.Errorf("time %v is not recent", got[0].Time)
+	for _, c := range got {
+		if c.Time.Before(before) || c.Time.After(after) {
+			t.Errorf("time %v is outside the window [%v, %v] in which the changes were made", c.Time, before, after)
+		}
 	}
 }
 

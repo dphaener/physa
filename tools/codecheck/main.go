@@ -145,7 +145,7 @@ var repoAllowlist = map[string]string{}
 const stateDir = "internal/state"
 
 // tablePat names the engine's tables, whole word, optionally quoted.
-const tablePat = "[\"`'\\[]?\\b(ideas|pitches|pursuits|plans|plan_revisions|events|intents|timers|changes|session_changes|spends|needs_you|evidence|evidence_polls)\\b[\"`'\\]]?"
+const tablePat = "[\"`'\\[]?\\b(ideas|pitches|pursuits|plans|plan_revisions|events|intents|timers|changes|session_changes|spends|needs_you|evidence|evidence_polls|runs|run_outcomes|run_asks|run_calls|run_findings)\\b[\"`'\\]]?"
 
 // writePats match SQL in its write shape; group 1 of each is the table.
 var writePats = func() []*regexp.Regexp {

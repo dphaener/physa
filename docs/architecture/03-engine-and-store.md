@@ -75,7 +75,7 @@ The engine is where Rhiza failed: "no orchestrator" was its goal six times and n
 | Kind | Holds | Never |
 |---|---|---|
 | Work | ideas, spikes, pitches, bets, changes, their appetites | in the map |
-| Runs | runs, sessions, their outcomes, harness records (findings, evidence, rounds, verdicts, notes) | in the map |
+| Runs | runs, and what a harness reports on them: outcomes, asks, calls and findings (built, §23); sessions, rounds and notes are still to come | in the map |
 | People | asks (§9), sign-offs, answers, interventions | in the map |
 | Measures | slice records, facts read from version control and the forge (07), signal and flag results, rollbacks | in the map |
 | Derived | strength per idea and capability | stored as truth; recomputed from measures |
@@ -352,3 +352,15 @@ The Rex plugin lives in its own repo, `dphaener/physa-rex`, under MIT, so it can
 - **What it imports.** The standard library, the WebSocket library, `internal/configdir` and `internal/plan`, never the store, the forge or version control, so a plugin built on it stays small.
 - **Its side.** `client` is on the engine's side in `tools/codecheck`, with a budget of 500 non-blank lines.
 - **`idea.add` names the person when left out** (the owner, 2026-11-25, accepting a proposal). The engine names them as the CLI does, with the person's setting, else their forge login, else their git email, so a view or harness never resolves a person itself. A given person still wins, and when no name can be had the call replies `bad_request`.
+
+## 23. Built: run records
+
+The store now holds runs and what a harness reports on them (16). Calls made while building it are for the owner to check.
+
+- **The tables.** Migration 0023 adds five: `runs`, `run_outcomes`, `run_asks`, `run_calls` and `run_findings`. Only the engine writes them, through `internal/state/run`, and they never enter the map.
+- **The methods.** `run.create`, `run.result`, `run.state`, `run.outcome`, `run.ask`, `run.call` and `run.finding`. Each is one command in one transaction with its event.
+- **States and the end.** A harness reports `working`, `blocked`, `done` or `error`. `done` and `blocked` are reports and never end a run. A result ends it, because a result names its PR and a run ends at an open PR (16 §1), and so does `error`, which can carry a reason. Anything asking whether a run is over reads its end time, never its state.
+- **After the end.** A later result replaces the commit and keeps the end time, unless the run ended in error: then it is refused and stores nothing, because a retry is a new run. Other reports are still stored. Every later state is refused, a late `error` included.
+- **The plan revision.** `run.create` records the revision of the pursuit's current plan, read in the same transaction, so an outcome's item number keeps its meaning after a replan.
+- **Stale.** An outcome is stale when its commit is not the run's latest result's. It is worked out on read, never stored, so a later result makes earlier outcomes read as stale. An outcome needs a vouched-by and is refused without one. A finding is stored as the harness's word.
+- **Not built.** Starting runs, the loop, gates and Needs you.

@@ -93,7 +93,7 @@ These are the owner's calls, and this design carries them into the core:
 
 ## 7. What the engine needs that it doesn't have
 
-Runs, sessions, asks, calls, findings and outcomes in the store; the loop and its timers; the terminal for agents; the TOML file and its loader; supervision (03 §7: stalls, slots, cleanup). Most of 03 already designs these; this design narrows what a run is and what the engine checks.
+Runs, sessions, asks, calls, findings and outcomes in the store; the loop and its timers; the terminal for agents; the TOML file; supervision (03 §7: stalls, slots, cleanup). The TOML file's loader and `physa harness check` exist. Most of 03 already designs these; this design narrows what a run is and what the engine checks.
 
 ## 8. What stays out
 

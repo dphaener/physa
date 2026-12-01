@@ -5,10 +5,10 @@
 // adds, lists and shows ideas; pursue starts a pursuit of an idea against a
 // signal; pursuit lists, shows and stops pursuits and holds their plans;
 // evidence lists the facts observed in version control and the forge;
-// skill prints Physa's skill guide for a person's agent;
-// engine starts, checks and stops the machine's engine; api calls the
-// engine's API by name; sync is not built yet; version prints the build's
-// version and help the commands.
+// harness checks the harness binding; skill prints Physa's skill guide for a
+// person's agent; engine starts, checks and stops the machine's engine; api
+// calls the engine's API by name; sync is not built yet; version prints the
+// build's version and help the commands.
 // It reads version control only through the git adapter.
 package main
 
@@ -29,6 +29,7 @@ import (
 	"github.com/dphaener/physa/internal/evidencecli"
 	"github.com/dphaener/physa/internal/forge"
 	"github.com/dphaener/physa/internal/forge/github"
+	"github.com/dphaener/physa/internal/harnesscli"
 	"github.com/dphaener/physa/internal/ideacli"
 	"github.com/dphaener/physa/internal/proc"
 	"github.com/dphaener/physa/internal/pursuitcli"
@@ -89,6 +90,7 @@ func rootCommand(d deps) *cobra.Command {
 		checkCommand(d), mapCommand(d), initCommand(d), ideacli.Command(d.proc(), d.newForge))
 	root.AddCommand(pursuitcli.Commands(d.proc(), d.newForge)...)
 	root.AddCommand(evidencecli.Command(d.proc(), d.newForge))
+	root.AddCommand(harnesscli.Command(d.proc()))
 	root.AddCommand(skillcli.Command(d.proc(), pursuitcli.Current))
 	root.AddCommand(enginecli.Commands(version, d.proc())...)
 	root.AddCommand(

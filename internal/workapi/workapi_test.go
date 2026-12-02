@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dphaener/physa/client"
+	"github.com/dphaener/physa/client/run"
 	"github.com/dphaener/physa/internal/api"
 	"github.com/dphaener/physa/internal/engine"
 	"github.com/dphaener/physa/internal/forge"
@@ -513,19 +514,19 @@ const (
 )
 
 // runEnv is a planEnv with a plan set and one run of first-step created.
-func runEnv(t *testing.T) (*env, client.RunOut) {
+func runEnv(t *testing.T) (*env, run.Out) {
 	t.Helper()
 	e := planEnv(t)
 	e.setPlan()
-	var r client.RunOut
+	var r run.Out
 	e.must("run.create", map[string]any{"pursuit": "try-a-quiet-mode", "change": "first-step", "level": 1}, &r)
 	return e, r
 }
 
-func (e *env) outcome(run int64, commit string) client.RunReportOut {
+func (e *env) outcome(id int64, commit string) run.ReportOut {
 	e.t.Helper()
-	var out client.RunReportOut
-	e.must("run.outcome", map[string]any{"run": run, "item": 1, "verdict": "passed", "commit": commit, "vouched_by": "ann"}, &out)
+	var out run.ReportOut
+	e.must("run.outcome", map[string]any{"run": id, "item": 1, "verdict": "passed", "commit": commit, "vouched_by": "ann"}, &out)
 	return out
 }
 
@@ -579,27 +580,27 @@ func TestRunOutcomeWithoutVouchedByIsRefused(t *testing.T) {
 
 func TestRunBadRequests(t *testing.T) {
 	e, r := runEnv(t)
-	run := r.ID
+	id := r.ID
 	e.badRequest("run.create", map[string]any{"pursuit": "nope", "change": "first-step", "level": 1}, `"nope"`)
 	e.badRequest("run.create", map[string]any{"pursuit": "try-a-quiet-mode", "change": "first-step", "level": 4}, "level")
 	e.badRequest("run.result", map[string]any{"run": 999, "branch": "b", "commit": shaA, "pr": "p"}, "999")
-	e.badRequest("run.result", map[string]any{"run": run, "branch": "", "commit": shaA, "pr": "p"}, "branch")
+	e.badRequest("run.result", map[string]any{"run": id, "branch": "", "commit": shaA, "pr": "p"}, "branch")
 	e.badRequest("run.state", map[string]any{"run": 999, "state": "done"}, "999")
-	e.badRequest("run.state", map[string]any{"run": run, "state": "dancing"}, "dancing")
+	e.badRequest("run.state", map[string]any{"run": id, "state": "dancing"}, "dancing")
 	e.badRequest("run.outcome", map[string]any{"run": 999, "item": 1, "verdict": "passed", "commit": shaA, "vouched_by": "ann"}, "999")
-	e.badRequest("run.outcome", map[string]any{"run": run, "item": 1, "verdict": "maybe", "commit": shaA, "vouched_by": "ann"}, "maybe")
+	e.badRequest("run.outcome", map[string]any{"run": id, "item": 1, "verdict": "maybe", "commit": shaA, "vouched_by": "ann"}, "maybe")
 	e.badRequest("run.ask", map[string]any{"run": 999, "question": "q"}, "999")
-	e.badRequest("run.ask", map[string]any{"run": run, "question": ""}, "question")
-	e.badRequest("run.call", map[string]any{"run": run, "choice": "c", "reason": ""}, "reason")
-	e.badRequest("run.finding", map[string]any{"run": run, "check": "review", "level": "warning", "text": ""}, "text")
-	e.badRequest("run.state", map[string]any{"run": run, "state": "done", "reason": "r"}, "reason")
-	var out client.RunOut
-	e.must("run.state", map[string]any{"run": run, "state": "error", "reason": "it crashed", "stderr_tail": "boom"}, &out)
+	e.badRequest("run.ask", map[string]any{"run": id, "question": ""}, "question")
+	e.badRequest("run.call", map[string]any{"run": id, "choice": "c", "reason": ""}, "reason")
+	e.badRequest("run.finding", map[string]any{"run": id, "check": "review", "level": "warning", "text": ""}, "text")
+	e.badRequest("run.state", map[string]any{"run": id, "state": "done", "reason": "r"}, "reason")
+	var out run.Out
+	e.must("run.state", map[string]any{"run": id, "state": "error", "reason": "it crashed", "stderr_tail": "boom"}, &out)
 	if out.Ended == "" || out.EndReason != "it crashed" || out.StderrTail != "boom" {
 		t.Fatalf("run.state error = %+v", out)
 	}
-	e.badRequest("run.state", map[string]any{"run": run, "state": "working"}, "error")
-	e.badRequest("run.result", map[string]any{"run": run, "branch": "b", "commit": shaA, "pr": "p"}, "a retry is a new run")
+	e.badRequest("run.state", map[string]any{"run": id, "state": "working"}, "error")
+	e.badRequest("run.result", map[string]any{"run": id, "branch": "b", "commit": shaA, "pr": "p"}, "a retry is a new run")
 }
 
 func TestRunMethodsHappyPath(t *testing.T) {
@@ -607,7 +608,7 @@ func TestRunMethodsHappyPath(t *testing.T) {
 	if r.ID == 0 || r.State != "working" || r.Pursuit != "try-a-quiet-mode" || r.Change != "first-step" || r.PlanRevision != 1 || r.Level != 1 || r.Started == "" || r.Ended != "" {
 		t.Fatalf("run.create = %+v", r)
 	}
-	var out client.RunOut
+	var out run.Out
 	e.must("run.state", map[string]any{"run": r.ID, "state": "blocked"}, &out)
 	if out.State != "blocked" || out.Ended != "" {
 		t.Fatalf("run.state blocked = %+v", out)
@@ -623,7 +624,7 @@ func TestRunMethodsHappyPath(t *testing.T) {
 	if o := e.outcome(r.ID, shaA); o.Stale || o.ID == 0 {
 		t.Fatalf("run.outcome = %+v", o)
 	}
-	var rep client.RunReportOut
+	var rep run.ReportOut
 	e.must("run.ask", map[string]any{"run": r.ID, "question": "Hide warnings?"}, &rep)
 	if rep.ID == 0 || rep.SaidBy != "" {
 		t.Fatalf("run.ask = %+v", rep)

@@ -91,7 +91,7 @@ Rejected:
 
 ### Plugins reach the engine through a public client
 `public-client` · decided by dphaener, choosing an option · 2026-11-25 · from docs/architecture/03-engine-and-store.md
-Programs outside Physa's module, such as view plugins and harnesses, call the engine's API through the public Go package `client`, which holds the dial, the calls and the methods' types. The engine types its methods with the same types.
+Programs outside Physa's module, such as view plugins and harnesses, call the engine's API through the public Go package `client`, which holds the dial, the calls and the methods' types. The run methods' types are in its subpackage `client/run`, which the owner chose on 2026-12-02 when they no longer fit in `client`: "go with option 1, 300 lines". The engine types its methods with the same types.
 Because: the Rex plugin lives in its own repo and cannot import `internal/`, and one definition of each method cannot drift.
 Rejected:
 - Each plugin writes its own client from `physa api describe`: Physa stays unchanged, but every method is defined twice.

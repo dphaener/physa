@@ -28,6 +28,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -78,6 +79,25 @@ type checker struct {
 	names        map[string]string   // import path -> package name
 	seen         map[string]bool     // findings already made
 	out          []found
+}
+
+// CheckPublic runs Check on each public package in files, which maps a
+// package's directory, relative to root and slash-separated, to its Go files.
+// The public packages are client and every package under it. Findings come
+// by directory, then as Check gives them.
+func CheckPublic(root, module string, files map[string][]string) ([]Finding, error) {
+	var out []Finding
+	for _, dir := range slices.Sorted(maps.Keys(files)) {
+		if dir != "client" && !strings.HasPrefix(dir, "client/") {
+			continue
+		}
+		found, err := Check(root, module, dir, files[dir])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, found...)
+	}
+	return out, nil
 }
 
 // Check reports, sorted by file and line, each exported identifier of the

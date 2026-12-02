@@ -33,6 +33,7 @@ import (
 	"github.com/dphaener/physa/internal/ideacli"
 	"github.com/dphaener/physa/internal/proc"
 	"github.com/dphaener/physa/internal/pursuitcli"
+	"github.com/dphaener/physa/internal/releasecli"
 	"github.com/dphaener/physa/internal/skillcli"
 	"github.com/dphaener/physa/internal/store"
 )
@@ -93,6 +94,7 @@ func rootCommand(d deps) *cobra.Command {
 	root.AddCommand(harnesscli.Command(d.proc()))
 	root.AddCommand(skillcli.Command(d.proc(), pursuitcli.Current))
 	root.AddCommand(enginecli.Commands(version, d.proc())...)
+	root.AddCommand(releasecli.Command(d.proc()))
 	root.AddCommand(
 		command.New("sync", "Not built yet: it returns with digests, after the engine.", []string{"physa sync"},
 			func(_ context.Context, _ []string, _, stderr io.Writer) int {

@@ -208,6 +208,75 @@ func TestEngineTablesWriterFlagsSpends(t *testing.T) {
 	}
 }
 
+// moduleWith writes a module holding files, by path relative to its root,
+// and returns the root.
+func moduleWith(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	files["go.mod"] = "module example.com/tables\n"
+	for name, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// runTableWrites holds every shape of write to table, one per line from
+// line 6 of the file it makes.
+func runTableWrites(pkg, table string) string {
+	return "// Package " + pkg + " writes a run table.\npackage " + pkg + "\n\n// Writes hold each shape.\nvar Writes = []string{\n" +
+		"\t\"INSERT INTO " + table + " (id) VALUES (?)\",\n" +
+		"\t\"REPLACE INTO " + table + " (id) VALUES (?)\",\n" +
+		"\t\"UPDATE " + table + " SET id = ?\",\n" +
+		"\t\"DELETE FROM " + table + " WHERE id = ?\",\n}\n"
+}
+
+var runTables = []string{"runs", "run_outcomes", "run_asks", "run_calls", "run_findings"}
+
+func TestEngineTablesWriterFlagsRunTables(t *testing.T) {
+	for _, table := range runTables {
+		t.Run(table, func(t *testing.T) {
+			vs := mustCheck(t, moduleWith(t, map[string]string{"internal/other/other.go": runTableWrites("other", table)}))
+			if len(vs) != 4 {
+				t.Fatalf("writes to %s: got %d violations %v, want 4", table, len(vs), vs)
+			}
+			for i, v := range vs {
+				want := fmt.Sprintf("other.go:%d: writes the engine's table %s; only internal/state writes it (03 §5.1)", 6+i, table)
+				if v.Dir != "internal/other" || v.Rule != ruleTables || v.Message != want {
+					t.Errorf("writes to %s: violation %d is %+v, want %q in internal/other", table, i, v, want)
+				}
+			}
+		})
+	}
+}
+
+func TestEngineTablesWriterAllowsRunTables(t *testing.T) {
+	for _, table := range runTables {
+		t.Run(table, func(t *testing.T) {
+			vs := mustCheck(t, moduleWith(t, map[string]string{
+				"internal/state/run/run.go": runTableWrites("run", table),
+				"internal/other/other.go": "// Package other reads the run tables and writes look-alikes.\npackage other\n\n" +
+					"// UPDATE " + table + " SET id = 1 in a comment is not a write.\n\n" +
+					"// Queries hold a read, prose and writes to look-alike tables.\nvar Queries = []string{\n" +
+					"\t\"SELECT id FROM " + table + " WHERE id = ?\",\n" +
+					"\t\"update " + table + " for the pursuit\",\n" +
+					"\t\"delete from " + table + " what has expired\",\n" +
+					"\t\"INSERT INTO gather_" + table + " (id) VALUES (?)\",\n" +
+					"\t\"INSERT INTO " + table + "_old (id) VALUES (?)\",\n}\n",
+				"internal/other/other_test.go": "package other\n\nvar testWrite = \"INSERT INTO " + table + " (id) VALUES (?)\"\n",
+			}))
+			if len(vs) != 0 {
+				t.Errorf("allowed uses of %s: got %v, want none", table, vs)
+			}
+		})
+	}
+}
+
 func TestEngineTablesWriterFlagsEvidence(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "internal", "other")

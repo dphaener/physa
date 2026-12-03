@@ -315,6 +315,34 @@ func TestStateBudget(t *testing.T) {
 	}
 }
 
+func TestClientBudgets(t *testing.T) {
+	if got := packageBudgets["client"]; got != 500 {
+		t.Errorf("client budget = %d, want 500", got)
+	}
+	if got := packageBudgets["client/run"]; got != 300 {
+		t.Errorf("client/run budget = %d, want 300", got)
+	}
+}
+
+// TestClientRunIsPublic checks that scan holds client/run to the public
+// rule and to its own budget.
+func TestClientRunIsPublic(t *testing.T) {
+	root := moduleWith(t, map[string]string{
+		"internal/inner/inner.go": "// Package inner is internal.\npackage inner\n\n// T is internal.\ntype T struct{}\n",
+		"client/run/run.go":       "// Package run is public.\npackage run\n\nimport \"example.com/tables/internal/inner\"\n\n// Out shows inner.T.\ntype Out struct{ T inner.T }\n",
+	})
+	vs, _, err := scan(root, map[string]int{"client/run": 3})
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if got, want := strings.Join(rules(vs), ","), "client/run public-surface,client/run size-budget"; got != want {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	for _, v := range vs {
+		t.Logf("reported: %s: %s: %s", v.Dir, v.Rule, v.Message)
+	}
+}
+
 func TestMapBelowEngine(t *testing.T) {
 	vs := mustCheck(t, "testdata/mapengine")
 	got := rules(vs)

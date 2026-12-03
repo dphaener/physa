@@ -225,3 +225,33 @@ func TestFileThatDoesNotParseIsAnError(t *testing.T) {
 		t.Fatalf("got error %q, want one naming broken.go", err)
 	}
 }
+
+// TestCheckPublicCoversClientAndBelow gives CheckPublic five packages that
+// each show inner.T: client and client/run are public and reported, in that
+// order; pub, clientele (a name that only starts with client) and the
+// internal package itself are not.
+func TestCheckPublicCoversClientAndBelow(t *testing.T) {
+	shows := func(pkg string) string {
+		return "// Package " + pkg + " shows inner.T.\npackage " + pkg + "\n\nimport \"" + innerPkg + "\"\n\n// Out shows it.\ntype Out struct{ T inner.T }\n"
+	}
+	root := write(t, map[string]string{
+		"internal/inner/inner.go": read(t, "internal/inner/inner.go"),
+		"client/c.go":             shows("client"),
+		"client/run/r.go":         shows("run"),
+		"pub/p.go":                shows("pub"),
+		"clientele/x.go":          shows("clientele"),
+	})
+	files := map[string][]string{"internal/inner": {"inner.go"}, "client": {"c.go"}, "client/run": {"r.go"}, "pub": {"p.go"}, "clientele": {"x.go"}}
+	got, err := CheckPublic(root, module, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dirs []string
+	for _, f := range got {
+		t.Logf("%s: %s", f.Dir, f.Message)
+		dirs = append(dirs, f.Dir)
+	}
+	if want := []string{"client", "client/run"}; !slices.Equal(dirs, want) {
+		t.Fatalf("findings in %v, want one each in %v", dirs, want)
+	}
+}

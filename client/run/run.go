@@ -1,15 +1,15 @@
-package client
+package run
 
-// RunCreateIn is run.create's input.
-type RunCreateIn struct {
+// CreateIn is run.create's input.
+type CreateIn struct {
 	Repo    string `json:"repo" desc:"The repo, as an absolute path to it or to a directory inside it."`
 	Pursuit string `json:"pursuit" desc:"The pursuit's slug."`
 	Change  string `json:"change" desc:"The planned change the run works on."`
 	Level   int    `json:"level" desc:"The run's level, 0 to 3."`
 }
 
-// RunResultIn is run.result's input.
-type RunResultIn struct {
+// ResultIn is run.result's input.
+type ResultIn struct {
 	Repo   string `json:"repo" desc:"The repo, as an absolute path to it or to a directory inside it."`
 	Run    int64  `json:"run" desc:"The run's id."`
 	Branch string `json:"branch" desc:"The branch the run's work is on."`
@@ -17,8 +17,8 @@ type RunResultIn struct {
 	PR     string `json:"pr" desc:"The url of the run's pull request."`
 }
 
-// RunStateIn is run.state's input.
-type RunStateIn struct {
+// StateIn is run.state's input.
+type StateIn struct {
 	Repo       string `json:"repo" desc:"The repo, as an absolute path to it or to a directory inside it."`
 	Run        int64  `json:"run" desc:"The run's id."`
 	State      string `json:"state" desc:"working, blocked, done or error; only error ends the run."`
@@ -26,8 +26,8 @@ type RunStateIn struct {
 	StderrTail string `json:"stderr_tail,omitempty" desc:"The end of the harness's stderr, kept to its last 4096 bytes."`
 }
 
-// RunOutcomeIn is run.outcome's input.
-type RunOutcomeIn struct {
+// OutcomeIn is run.outcome's input.
+type OutcomeIn struct {
 	Repo      string `json:"repo" desc:"The repo, as an absolute path to it or to a directory inside it."`
 	Run       int64  `json:"run" desc:"The run's id."`
 	Item      int    `json:"item" desc:"The acceptance item's place in the change's list, from 1."`
@@ -36,23 +36,23 @@ type RunOutcomeIn struct {
 	VouchedBy string `json:"vouched_by" desc:"Who vouches for the verdict; required."`
 }
 
-// RunAskIn is run.ask's input.
-type RunAskIn struct {
+// AskIn is run.ask's input.
+type AskIn struct {
 	Repo     string `json:"repo" desc:"The repo, as an absolute path to it or to a directory inside it."`
 	Run      int64  `json:"run" desc:"The run's id."`
 	Question string `json:"question" desc:"What the harness asks."`
 }
 
-// RunCallIn is run.call's input.
-type RunCallIn struct {
+// CallIn is run.call's input.
+type CallIn struct {
 	Repo   string `json:"repo" desc:"The repo, as an absolute path to it or to a directory inside it."`
 	Run    int64  `json:"run" desc:"The run's id."`
 	Choice string `json:"choice" desc:"The call the harness made."`
 	Reason string `json:"reason" desc:"Why it made it."`
 }
 
-// RunFindingIn is run.finding's input.
-type RunFindingIn struct {
+// FindingIn is run.finding's input.
+type FindingIn struct {
 	Repo  string `json:"repo" desc:"The repo, as an absolute path to it or to a directory inside it."`
 	Run   int64  `json:"run" desc:"The run's id."`
 	Check string `json:"check" desc:"The check that found it."`
@@ -60,8 +60,8 @@ type RunFindingIn struct {
 	Text  string `json:"text" desc:"What was found."`
 }
 
-// RunOut is a run.
-type RunOut struct {
+// Out is a run.
+type Out struct {
 	ID           int64  `json:"id" desc:"The run's id."`
 	Pursuit      string `json:"pursuit" desc:"The pursuit's slug."`
 	Change       string `json:"change" desc:"The planned change."`
@@ -77,8 +77,8 @@ type RunOut struct {
 	Ended        string `json:"ended,omitempty" desc:"When it ended, RFC 3339 in UTC; set by a result or an error, and left out until then."`
 }
 
-// RunReportOut is one thing a harness reported on a run.
-type RunReportOut struct {
+// ReportOut is one thing a harness reported on a run.
+type ReportOut struct {
 	ID     int64  `json:"id" desc:"The report's id."`
 	Stale  bool   `json:"stale" desc:"True for an outcome whose commit is not the run's latest result's."`
 	SaidBy string `json:"said_by,omitempty" desc:"harness, on a finding: the harness's word, never Physa's."`

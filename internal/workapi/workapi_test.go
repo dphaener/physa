@@ -241,7 +241,7 @@ func TestBadRequests(t *testing.T) {
 func TestDescribeShowsEachMethod(t *testing.T) {
 	e := newEnv(t)
 	for _, m := range []string{"idea.add", "idea.list", "idea.show", "pursuit.start", "pursuit.list", "pursuit.show", "pursuit.stop", "plan.set", "plan.show", "pursuit.work", "pursuit.spend", "evidence.list",
-		"run.create", "run.result", "run.state", "run.outcome", "run.ask", "run.call", "run.finding"} {
+		"run.create", "run.result", "run.state", "run.outcome", "run.ask", "run.call", "run.finding", "run.show"} {
 		var d api.Description
 		if err := e.c.Call(context.Background(), "api.describe", api.DescribeInput{Name: m}, &d); err != nil {
 			t.Fatalf("describe %s: %v", m, err)
@@ -257,14 +257,15 @@ func TestDescribeShowsEachMethod(t *testing.T) {
 	if err := e.c.Call(context.Background(), "api.list", nil, &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list) < 19+2 {
+	if len(list) < 20+2 {
 		t.Errorf("api.list has %d methods", len(list))
 	}
 }
 
 func TestPersonOnly(t *testing.T) {
 	t.Parallel()
-	for m, want := range map[string]bool{"pursuit.start": true, "pursuit.stop": true, "pursuit.list": false, "idea.add": false, "plan.set": false} {
+	for m, want := range map[string]bool{"pursuit.start": true, "pursuit.stop": true, "pursuit.list": false, "idea.add": false, "plan.set": false,
+		"run.create": false, "run.result": false, "run.state": false, "run.outcome": false, "run.ask": false, "run.call": false, "run.finding": false, "run.show": false} {
 		if PersonOnly(m) != want {
 			t.Errorf("PersonOnly(%s) = %v", m, !want)
 		}

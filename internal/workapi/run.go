@@ -13,12 +13,42 @@ func runOut(r staterun.Run) run.Out {
 		PR: r.PR, EndReason: r.EndReason, StderrTail: r.StderrTail, Started: stamp(r.Started), Ended: stamp(r.Ended)}
 }
 
+// showOut converts a run's detail at the boundary: every list is non-nil, so
+// it is [] in JSON, and what the record lacks is read off the items as given.
+func showOut(d staterun.Detail) run.ShowOut {
+	out := run.ShowOut{Run: runOut(d.Run), Acceptance: []run.ItemOut{}, Outcomes: []run.OutcomeOut{}, Asks: []run.AskOut{}, Calls: []run.CallOut{}, Findings: []run.FindingOut{},
+		Lacks: run.LacksOut{Result: d.Commit == "", Items: []int{}}}
+	for _, it := range d.Acceptance {
+		item := run.ItemOut{Item: it.Item, Text: it.Text, Outcome: "missing"}
+		if o := it.Outcome; o != nil {
+			item.Outcome, item.Commit, item.VouchedBy = o.Verdict, o.Commit, o.VouchedBy
+		} else {
+			out.Lacks.Items = append(out.Lacks.Items, it.Item)
+		}
+		out.Acceptance = append(out.Acceptance, item)
+	}
+	for _, o := range d.Outcomes {
+		out.Outcomes = append(out.Outcomes, run.OutcomeOut{ID: o.ID, Item: o.Item, Verdict: o.Verdict, Commit: o.Commit, VouchedBy: o.VouchedBy, Stale: o.Stale, At: stamp(o.At)})
+	}
+	for _, a := range d.Asks {
+		out.Asks = append(out.Asks, run.AskOut{ID: a.ID, Question: a.Question, At: stamp(a.At)})
+	}
+	for _, c := range d.Calls {
+		out.Calls = append(out.Calls, run.CallOut{ID: c.ID, Choice: c.Choice, Reason: c.Reason, At: stamp(c.At)})
+	}
+	for _, f := range d.Findings {
+		out.Findings = append(out.Findings, run.FindingOut{ID: f.ID, Check: f.Check, Level: f.Level, Text: f.Text, SaidBy: f.SaidBy, At: stamp(f.At)})
+	}
+	return out
+}
+
 func reportOut(r staterun.Report) run.ReportOut {
 	return run.ReportOut{ID: r.ID, Stale: r.Stale, SaidBy: r.SaidBy}
 }
 
-// runMethods are the seven methods that record a run and what its harness
-// reports on it: each one command with one event.
+// runMethods are the eight methods on runs: seven record a run and what its
+// harness reports on it, each one command with one event, and run.show reads
+// them with no event.
 func runMethods(g getter) []api.Method {
 	const (
 		repo       = `"repo":"/home/me/code/shop"`
@@ -109,6 +139,25 @@ func runMethods(g getter) []api.Method {
 				}
 				r, err := staterun.Finding(ctx, st, staterun.FindingIn{Run: in.Run, Check: in.Check, Level: in.Level, Text: in.Text})
 				return reportOut(r), refused(err)
+			}),
+		api.Define("run.show", "Shows a run, its acceptance items with their outcomes, its reports and what its record still lacks.",
+			[]string{"The acceptance items are those of the plan revision the run recorded, in that plan's order, whatever the plan says now.",
+				"Before a result, an item shows the newest outcome reported for it, with its commit. Once the run has a result, an item shows the newest outcome reported for that result's commit, and is missing when it has outcomes only for other commits.",
+				"Outcomes, asks, calls and findings are listed oldest first. A stale outcome is listed with the reports and does not count for its item. A finding is the harness's word, said_by harness, never Physa's.",
+				"lacks says what the record lacks and nothing more: result is true when the run has no result, and items are the acceptance items whose outcome is missing; a failed or judged outcome is not lacking. Every list is [] when empty.",
+				runNotes + " It records nothing and adds no event."},
+			`{`+repo+`,"run":1}`,
+			`{"run":`+runJSON+`,"acceptance":[{"item":1,"text":"failure case: a bad input exits 2","outcome":"missing"}],"outcomes":[],"asks":[],"calls":[],"findings":[],"lacks":{"result":true,"items":[1]}}`,
+			func(ctx context.Context, _ *api.Conn, in run.ShowIn) (run.ShowOut, error) {
+				st, err := g.open(ctx, in.Repo)
+				if err != nil {
+					return run.ShowOut{}, err
+				}
+				d, err := staterun.Show(ctx, st, in.Run)
+				if err != nil {
+					return run.ShowOut{}, refused(err)
+				}
+				return showOut(d), nil
 			}),
 	}
 }

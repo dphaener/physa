@@ -1,4 +1,4 @@
-// Package workapi is the engine's API for ideas, pursuits and evidence: nineteen methods (ideas, pursuits, plans, evidence and runs), typed once, each change one command with its event.
+// Package workapi is the engine's API for ideas, pursuits and evidence: twenty methods (ideas, pursuits, plans, evidence and runs), typed once, each change one command with its event.
 package workapi
 
 import (
@@ -86,7 +86,7 @@ func pursuitDetailOut(d work.PursuitDetail) client.PursuitOut {
 }
 
 // Methods returns what the engine calls with its state opener to get the
-// nineteen methods, runs among them. env is the environment git runs in. name names who adds an
+// twenty methods, runs among them. env is the environment git runs in. name names who adds an
 // idea when idea.add leaves the person out: the person running Physa on this
 // machine, named as the CLI names them; "" when no name can be had.
 func Methods(env []string, name func(ctx context.Context, dir string) string) func(get func(ctx context.Context, repo string) (*state.State, error)) []api.Method {
@@ -95,7 +95,7 @@ func Methods(env []string, name func(ctx context.Context, dir string) string) fu
 	}
 }
 
-// methods returns the nineteen methods, runs among them, reading and changing the state get
+// methods returns the twenty methods, runs among them, reading and changing the state get
 // opens for the repo each call names, with git run in env.
 func methods(get func(ctx context.Context, repo string) (*state.State, error), env []string, name func(context.Context, string) string) []api.Method {
 	g := getter(get)

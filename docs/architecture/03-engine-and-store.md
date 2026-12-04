@@ -36,7 +36,7 @@ The engine is where Rhiza failed: "no orchestrator" was its goal six times and n
 
 - **One engine per machine** (Q1). It serves every repo registered on that machine, and is the only process that writes engine state.
 - **The CLI talks to it** over a local socket. If the engine is not running, the CLI starts it. It stays up while any work is pending (runs, asks, intents, timers) and exits after 30 minutes with nothing pending (§16).
-- **Foreground mode** for CI and one-off use: `physa run --foreground` runs the engine in the current process for a single piece of work and exits.
+- **Foreground mode** for CI and one-off use: `physa run start --foreground` runs the engine in the current process for a single piece of work and exits.
 - **Views** (the CLI, the Rex plugin, the single-user phone web) read and act only through the engine's API. The engine serves the phone web itself.
 - **Watching a live session** is part of the API, not of any one view (§7.5): the CLI, the Rex plugin and the phone web can all follow a session as it works.
 - **Harnesses and agents** are child processes the engine starts. They talk back through the same API.
@@ -267,7 +267,7 @@ Build D, the engine process and its API, had to settle the points below. They ar
 - **Schemas.** Each method's schema is derived from its Go input and output types, from a small subset of JSON schema: json names, a `desc` tag, required unless `omitempty`, no unknown properties. Input is checked against the schema before it is decoded.
 - **Starting.** A start runs the same binary as `physa engine run`, detached, with its output appended to `engine.log`, and waits up to 5 seconds for the engine to answer. `engine status` and every `api` command start the engine when none runs. `engine stop` never does: with none running it says `No engine running` and exits 0. `engine run` exits 3 when an engine already runs and 2 on any other failure.
 - **Idle.** `--idle <duration>`, default 30 minutes, on `engine run` and `engine start`. The engine exits when no client has been connected and no call has come for that long.
-- **`engine run` and `run --foreground`.** `physa engine run` serves the engine in the foreground. `physa run --foreground` (§7.5) stays planned and is a different thing: it runs a bet.
+- **`engine run` and `run start --foreground`.** `physa engine run` serves the engine in the foreground. `physa run start --foreground` (§7.5) stays planned and is a different thing: it runs one change of a pursuit. `run` is a group of subcommands (§23), so the flag goes on `start`.
 - **Upgrades.** An older engine keeps serving after an upgrade until it exits idle or is stopped. There is no version check yet.
 - **Platforms.** The engine runs on Linux and macOS only. On other platforms the rest of the binary still builds, and the engine commands refuse.
 - **Libraries.** coder/websocket is the one WebSocket library. Lip Gloss was pinned at v2.0.6 while the go line stayed at Go 1.25. Build F raised the go line to 1.26.0, which Bubble Tea and Bubbles v2 need, and unpinned Lip Gloss (§19).

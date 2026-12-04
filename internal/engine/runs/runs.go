@@ -160,6 +160,23 @@ func (s *Supervisor) holds(k key) bool {
 	return s.runs[k] != nil
 }
 
+// Live returns how many runs the supervisor holds, starting or live, for
+// store directories other than except: the runs of the other repos the
+// engine has open. It follows the lock order of Supervisor.mu: it takes only
+// the table lock, for the map read, so a state's loop may call it inside a
+// transaction.
+func (s *Supervisor) Live(except string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for k := range s.runs {
+		if k.store != except {
+			n++
+		}
+	}
+	return n
+}
+
 // setFinishing marks, or unmarks, a run whose loop is ending it with its own
 // valid result, so the watch timer leaves its stop line alone.
 func (s *Supervisor) setFinishing(h *held, on bool) {

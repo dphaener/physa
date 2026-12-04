@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	specfile "github.com/dphaener/physa/internal/engine/runs/spec"
+	"github.com/dphaener/physa/internal/mapfolder"
 	"github.com/dphaener/physa/internal/plan"
 	"github.com/dphaener/physa/internal/signal"
 	"github.com/dphaener/physa/internal/state"
@@ -60,7 +62,7 @@ type env struct {
 
 // newEnv makes the env. Its setup is the one of internal/state/run's tests
 // (an idea, its pursuit and a plan, on a store under <root>/.git/physa),
-// with the map of spec_test.go at the root, so a slice can be read: the
+// with the map of smallMap at the root, so a slice can be read: the
 // change flag is in the map's capability alpha, and docs in one the map does
 // not have. The state's clock stands still, so the watch timer never fires
 // by itself: a test fires it. With held, the supervisor's start waits in its
@@ -572,5 +574,111 @@ func TestDoInvalidWithoutAStateFunction(t *testing.T) {
 	s.UseState(func(context.Context, string) (*state.State, error) { return e.st, nil })
 	if res := e.do(s, r.ID); res != resStarted {
 		t.Fatalf("after UseState, Do = %q, want started", res)
+	}
+}
+
+// sliceText is the slice a run's spec file carries, for the tests that
+// compare a spec file with it.
+var sliceText = specfile.Slice
+
+func lineIndex(t *testing.T, lines []string, want string) int {
+	t.Helper()
+	at := -1
+	for i, l := range lines {
+		if l == want {
+			if at >= 0 {
+				t.Errorf("heading %q appears twice", want)
+			}
+			at = i
+		}
+	}
+	if at < 0 {
+		t.Fatalf("heading %q missing", want)
+	}
+	return at
+}
+
+// put writes text at rel under root.
+func put(t *testing.T, root, rel, text string) {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// putFolder writes one capability or the product, given as a single text, as
+// the folder the map reads.
+func putFolder(t *testing.T, root, dir, text string) {
+	t.Helper()
+	f, err := mapfolder.Split(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range f.Files {
+		put(t, root, dir+"/"+name, body)
+	}
+}
+
+// smallMap writes a map the check accepts, with one capability, alpha. It is
+// the smallest map of internal/mapslice's tests, with alpha for x.
+func smallMap(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	put(t, root, ".physa/README.md", "# Map\n\nRead the product first.\n")
+	put(t, root, ".physa/glossary.md", "# Glossary\n\n**Map**: The product's knowledge.\n")
+	putFolder(t, root, ".physa/product", "---\npromise: Teams ship.\n---\n\n# Mini\n\n## Rules\n\n### Never log emails\n`no-emails` · #1\nNever log customer emails.\nBecause: customers trust us.\n")
+	putFolder(t, root, ".physa/capabilities/alpha", "---\npromise: Alpha works.\nstewards: [dana]\n---\n\n# Alpha\n\n## Rules\n\n### Keep it short\n`alpha-short` · #2 1a2b3c4\nKeep it short.\nBecause: it reads fast.\n")
+	return root
+}
+
+// heldFor registers two runs for store a and one for b in a new
+// supervisor's table, as a start intent's Do does, and marks a's first run
+// live, which counts as a starting run does. It returns the supervisor, the
+// two stores and a's first run.
+func heldFor(t *testing.T) (s *Supervisor, a, b string, first *held) {
+	t.Helper()
+	s = New(Options{})
+	a, b = filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+	first, _ = s.register(staterun.StartPayload{Store: a, Run: 1})
+	s.register(staterun.StartPayload{Store: a, Run: 2})
+	s.register(staterun.StartPayload{Store: b, Run: 1})
+	s.mu.Lock()
+	first.live = true
+	s.mu.Unlock()
+	return s, a, b, first
+}
+
+func TestLiveCountsRunsHeldForOtherStores(t *testing.T) {
+	s, a, b, _ := heldFor(t)
+	if got := s.Live(a); got != 1 {
+		t.Errorf("Live(a) = %d, want 1", got)
+	}
+	if got := s.Live(b); got != 2 {
+		t.Errorf("Live(b) = %d, want 2", got)
+	}
+}
+
+func TestLiveUnknownStoreSeesEveryRun(t *testing.T) {
+	s, _, _, _ := heldFor(t)
+	if got := s.Live(filepath.Join(t.TempDir(), "c")); got != 3 {
+		t.Errorf("Live of a store with no run = %d, want every held run, 3", got)
+	}
+	if got := s.Live(""); got != 3 {
+		t.Errorf("Live(\"\") = %d, want 3", got)
+	}
+}
+
+func TestLiveDroppedRunNoLongerCounts(t *testing.T) {
+	s, a, b, first := heldFor(t)
+	s.drop(first)
+	if got := s.Live(b); got != 1 {
+		t.Errorf("Live(b) after a's live run was dropped = %d, want 1", got)
+	}
+	if got := s.Live(a); got != 1 {
+		t.Errorf("Live(a) after its own run was dropped = %d, want 1", got)
 	}
 }

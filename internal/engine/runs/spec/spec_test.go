@@ -1,4 +1,4 @@
-package runs
+package spec
 
 import (
 	"bytes"
@@ -30,10 +30,10 @@ func lineIndex(t *testing.T, lines []string, want string) int {
 	return at
 }
 
-func TestWriteSpec(t *testing.T) {
+func TestWrite(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "runs", "4")
 	slice := "# alpha\n\n## What\n\nthe slice's own heading\n"
-	path, err := writeSpec(dir, specIn{pursuit: "pur", slice: slice, change: plan.Change{
+	path, err := Write(dir, In{Pursuit: "pur", Slice: slice, Change: plan.Change{
 		Name: "chg", Capability: "alpha", What: "Do the thing.",
 		Acceptance: []string{"first", "second"}, MustNot: []string{"break it", "skip it"},
 	}})
@@ -82,8 +82,8 @@ func TestWriteSpec(t *testing.T) {
 	}
 }
 
-func TestWriteSpecNoMustNot(t *testing.T) {
-	path, err := writeSpec(t.TempDir(), specIn{pursuit: "p", slice: "s", change: plan.Change{Name: "c", Capability: "a", What: "w"}})
+func TestWriteNoMustNot(t *testing.T) {
+	path, err := Write(t.TempDir(), In{Pursuit: "p", Slice: "s", Change: plan.Change{Name: "c", Capability: "a", What: "w"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,9 +130,9 @@ func smallMap(t *testing.T) string {
 	return root
 }
 
-func TestSliceText(t *testing.T) {
+func TestSlice(t *testing.T) {
 	root := smallMap(t)
-	got, err := sliceText(context.Background(), root, "alpha")
+	got, err := Slice(context.Background(), root, "alpha")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,19 +145,19 @@ func TestSliceText(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got != want.String() || !strings.Contains(got, "Keep it short.") {
-		t.Errorf("sliceText = %q, want %q", got, want.String())
+		t.Errorf("Slice = %q, want %q", got, want.String())
 	}
 }
 
-func TestSliceTextUnknownCapability(t *testing.T) {
-	_, err := sliceText(context.Background(), smallMap(t), "nosuch")
+func TestSliceUnknownCapability(t *testing.T) {
+	_, err := Slice(context.Background(), smallMap(t), "nosuch")
 	if err == nil || !strings.Contains(err.Error(), "nosuch") {
 		t.Errorf("err = %v, want one naming nosuch", err)
 	}
 }
 
-func TestSliceTextUnreadableMap(t *testing.T) {
-	_, err := sliceText(context.Background(), t.TempDir(), "alpha")
+func TestSliceUnreadableMap(t *testing.T) {
+	_, err := Slice(context.Background(), t.TempDir(), "alpha")
 	if err == nil || !strings.Contains(err.Error(), "alpha") {
 		t.Errorf("err = %v, want one naming the capability", err)
 	}

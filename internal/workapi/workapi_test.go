@@ -262,7 +262,7 @@ func TestBadRequests(t *testing.T) {
 func TestDescribeShowsEachMethod(t *testing.T) {
 	e := newEnv(t)
 	for _, m := range []string{"idea.add", "idea.list", "idea.show", "pursuit.start", "pursuit.list", "pursuit.show", "pursuit.stop", "plan.set", "plan.show", "pursuit.work", "pursuit.spend", "evidence.list",
-		"run.create", "run.start", "run.stop", "run.result", "run.state", "run.outcome", "run.ask", "run.call", "run.finding", "run.show"} {
+		"run.create", "run.start", "run.stop", "run.result", "run.state", "run.outcome", "run.ask", "run.call", "run.finding", "run.show", "pursuit.drive", "pursuit.again"} {
 		var d api.Description
 		if err := e.c.Call(context.Background(), "api.describe", api.DescribeInput{Name: m}, &d); err != nil {
 			t.Fatalf("describe %s: %v", m, err)
@@ -278,14 +278,14 @@ func TestDescribeShowsEachMethod(t *testing.T) {
 	if err := e.c.Call(context.Background(), "api.list", nil, &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list) < 22+2 {
+	if len(list) < 24+2 {
 		t.Errorf("api.list has %d methods", len(list))
 	}
 }
 
 func TestPersonOnly(t *testing.T) {
 	t.Parallel()
-	for m, want := range map[string]bool{"pursuit.start": true, "pursuit.stop": true, "pursuit.list": false, "idea.add": false, "plan.set": false,
+	for m, want := range map[string]bool{"pursuit.start": true, "pursuit.stop": true, "pursuit.again": true, "pursuit.drive": false, "pursuit.list": false, "idea.add": false, "plan.set": false,
 		"run.create": false, "run.start": false, "run.stop": false, "run.result": false, "run.state": false, "run.outcome": false, "run.ask": false, "run.call": false, "run.finding": false, "run.show": false} {
 		if PersonOnly(m) != want {
 			t.Errorf("PersonOnly(%s) = %v", m, !want)
@@ -295,6 +295,9 @@ func TestPersonOnly(t *testing.T) {
 		t.Errorf("Refusal = %q", got)
 	}
 	if got := Refusal("pursuit.stop", "Claude Code"); !strings.HasPrefix(got, "A person must stop this pursuit:") {
+		t.Errorf("Refusal = %q", got)
+	}
+	if got := Refusal("pursuit.again", "Claude Code"); got != "A person must answer for this change: physa is running inside a Claude Code session." {
 		t.Errorf("Refusal = %q", got)
 	}
 }

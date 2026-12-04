@@ -49,6 +49,7 @@ var goldenLines = []string{
 	"pursuit plan set --help",
 	"pursuit plan show --help",
 	"pursuit work --help",
+	"pursuit drive --help",
 	"evidence --help",
 	"harness --help",
 	"harness check --help",
@@ -107,6 +108,7 @@ var goldenLines = []string{
 	"api call m {} more",
 	"pursuit work a/b/c",
 	"pursuit list --bogus",
+	"pursuit drive --bogus",
 
 	// Bad flags and --help beside them: these stay bad (or help) when the
 	// flags move onto Cobra.

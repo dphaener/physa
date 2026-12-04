@@ -16,6 +16,7 @@ import (
 	"github.com/dphaener/physa/internal/engine/bound"
 	"github.com/dphaener/physa/internal/engine/osc"
 	"github.com/dphaener/physa/internal/engine/pty"
+	specfile "github.com/dphaener/physa/internal/engine/runs/spec"
 	"github.com/dphaener/physa/internal/state"
 	staterun "github.com/dphaener/physa/internal/state/run"
 )
@@ -59,11 +60,11 @@ func (s *Supervisor) start(ctx context.Context, h *held) string {
 	if err := mark.Close(); err != nil {
 		return failed("marking the run as started", err)
 	}
-	slice, err := sliceText(ctx, p.Root, spec.Change.Capability)
+	slice, err := specfile.Slice(ctx, p.Root, spec.Change.Capability)
 	if err != nil {
 		return failed("writing the spec file", err)
 	}
-	path, err := writeSpec(dir, specIn{pursuit: p.Pursuit, change: spec.Change, slice: slice})
+	path, err := specfile.Write(dir, specfile.In{Pursuit: p.Pursuit, Change: spec.Change, Slice: slice})
 	if err != nil {
 		return failed("writing the spec file", err)
 	}

@@ -317,7 +317,8 @@ func TestStopNeverStarts(t *testing.T) {
 	}
 }
 
-// TestAPICallRefusesPursuitsInASession shows a pursuit is refused, before any engine
+// TestAPICallRefusesPursuitsInASession shows starting and stopping a pursuit
+// and answering for a change the loop holds are refused, before any engine
 // starts, inside an agent's session, and that other methods are not.
 func TestAPICallRefusesPursuitsInASession(t *testing.T) {
 	t.Parallel()
@@ -326,6 +327,7 @@ func TestAPICallRefusesPursuitsInASession(t *testing.T) {
 	for method, want := range map[string]string{
 		"pursuit.start": "physa api call: A person must start this pursuit: physa is running inside a Claude Code session.\n",
 		"pursuit.stop":  "physa api call: A person must stop this pursuit: physa is running inside a Claude Code session.\n",
+		"pursuit.again": "physa api call: A person must answer for this change: physa is running inside a Claude Code session.\n",
 	} {
 		code, out, errs := te.run("api", "call", method, `{"repo":"/x","slug":"a","person":"p"}`)
 		if code != 2 || out != "" || errs != want {

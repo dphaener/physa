@@ -21,8 +21,9 @@ const usageShow = "physa run show <run> [--json]"
 func (r reports) showCommand() *cobra.Command {
 	var asJSON bool
 	return leaf("show", usageShow,
-		"Show a run: the run, its acceptance items with their outcomes, every report on it, and what its record still lacks. "+
-			"The items are those of the plan revision the run recorded. A finding is the harness's word, never Physa's.",
+		"Show a run: the run, its acceptance items with their outcomes, every report on it, whether its change is ready, and what its record still lacks. "+
+			"The items are those of the plan revision the run recorded. A finding is the harness's word, never Physa's. "+
+			"The verdict is ready, held with what holds it, or none for a run that ended in error or was stopped.",
 		job(func(args []string, stdout, stderr io.Writer) int {
 			arg, ok := one(args)
 			if !ok {
@@ -57,6 +58,7 @@ func (r reports) show(arg string, asJSON bool, stdout, stderr io.Writer) int {
 	showRun(v, out.Run)
 	showItems(v, out.Acceptance)
 	showReports(v, out)
+	showVerdict(v, out.Verdict)
 	showLacks(v, out)
 	return 0
 }
@@ -137,6 +139,16 @@ func showReports(v *ideacli.View, out run.ShowOut) {
 		lines = append(lines, fmt.Sprintf("%s  %s  %s  %s  said by the %s", ideacli.When(f.At), oneLine(f.Check), oneLine(f.Level), oneLine(f.Text), oneLine(f.SaidBy)))
 	}
 	section("Findings, the harness's word", lines)
+}
+
+// showVerdict prints whether the run's change is ready, as the engine last
+// decided it, and when it is held each reason's text on its own line.
+func showVerdict(v *ideacli.View, o run.VerdictOut) {
+	lines := []string{oneLine(o.Verdict)}
+	for _, r := range o.Reasons {
+		lines = append(lines, "  "+oneLine(r.Text))
+	}
+	v.Section("Verdict", strings.Join(lines, "\n"))
 }
 
 // showLacks prints what the engine says the run's record still lacks.

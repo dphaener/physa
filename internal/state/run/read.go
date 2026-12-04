@@ -144,7 +144,7 @@ func Show(ctx context.Context, s work.Submitter, id int64) (Detail, error) {
 // which are in the order stored. An outcome whose item is not in the list
 // belongs to no item.
 func acceptance(tx *state.Tx, r Run, outcomes []OutcomeRecord) ([]AcceptanceItem, error) {
-	c, err := recorded(tx, r)
+	c, err := Recorded(tx, r)
 	if err != nil {
 		return nil, err
 	}
@@ -162,10 +162,10 @@ func acceptance(tx *state.Tx, r Run, outcomes []OutcomeRecord) ([]AcceptanceItem
 	return items, nil
 }
 
-// recorded reads the run's change from the plan revision the run recorded,
-// never the plan's latest. A revision or change that can't be found is an
-// error naming the run.
-func recorded(tx *state.Tx, r Run) (plan.Change, error) {
+// Recorded reads the run's change from the plan revision the run recorded,
+// never the plan's latest, in the caller's transaction. A revision or change
+// that can't be found is an error naming the run.
+func Recorded(tx *state.Tx, r Run) (plan.Change, error) {
 	var pursuitID int64
 	if err := tx.QueryRow(`SELECT pursuit_id FROM runs WHERE id = ?`, r.ID).Scan(&pursuitID); err != nil {
 		return plan.Change{}, err
@@ -199,7 +199,7 @@ func Spec(ctx context.Context, s work.Submitter, id int64) (SpecOf, error) {
 		if err != nil {
 			return err
 		}
-		c, err := recorded(tx, r)
+		c, err := Recorded(tx, r)
 		out = SpecOf{Run: r, Change: c}
 		return err
 	})

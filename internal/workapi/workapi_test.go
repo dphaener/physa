@@ -22,6 +22,8 @@ import (
 	"github.com/dphaener/physa/internal/repos"
 	"github.com/dphaener/physa/internal/state"
 	stateevidence "github.com/dphaener/physa/internal/state/evidence"
+	"github.com/dphaener/physa/internal/state/gate"
+	staterun "github.com/dphaener/physa/internal/state/run"
 	"github.com/dphaener/physa/internal/store"
 )
 
@@ -75,7 +77,8 @@ type engineMethods = func(get func(ctx context.Context, repo string) (*state.Sta
 
 // startEnv runs an engine whose methods, state options and close build
 // makes from the engine's environment and the base state options, which hold
-// the evidence kinds on ff. The close is called once the engine has returned.
+// the evidence kinds and the gate's on ff. The close is called once the engine
+// has returned.
 func startEnv(t *testing.T, ff forge.Forge, build func(genv []string, base state.Options) (engineMethods, state.Options, func())) *env {
 	t.Helper()
 	tmp, err := os.MkdirTemp("", "px")
@@ -86,6 +89,7 @@ func startEnv(t *testing.T, ff forge.Forge, build func(genv []string, base state
 	// git's settings are kept in the temporary directory too.
 	genv := append(slices.Clip(os.Environ()), "XDG_CONFIG_HOME="+filepath.Join(tmp, "config"))
 	timers, intents := stateevidence.Options(genv, func(string) forge.Forge { return ff })
+	intents = append(intents, gate.Options(genv, func(string) forge.Forge { return ff })...)
 	repo := filepath.Join(tmp, "repo")
 	mk := exec.Command("git", "init", "-q", repo)
 	mk.Env = genv
@@ -504,8 +508,8 @@ func TestProductionRegistersThePoll(t *testing.T) {
 	if got := strings.Join(timers, " "); !strings.Contains(got, stateevidence.PollKind) || !strings.Contains(got, stateevidence.ExpireKind) {
 		t.Errorf("timers = %v", timers)
 	}
-	if got := strings.Join(intents, " "); got != stateevidence.PollKind {
-		t.Errorf("intents = %v", intents)
+	if got := strings.Join(intents, " "); got != stateevidence.PollKind+" "+staterun.GateKind+" "+gate.StatusKind {
+		t.Errorf("intents = %v, want the poll, the gate and its status", intents)
 	}
 }
 

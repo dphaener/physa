@@ -182,8 +182,8 @@ func TestMigration21DropsTheStoredProposal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got := version(t, s); got != 23 {
-		t.Errorf("user_version = %d, want 23", got)
+	if got := version(t, s); got != 24 {
+		t.Errorf("user_version = %d, want 24", got)
 	}
 	var n int
 	err = s.db.QueryRow("SELECT count(*) FROM init_proposal").Scan(&n)
@@ -230,8 +230,8 @@ func TestMigration21DropsTheStoredProposal(t *testing.T) {
 
 func TestFreshStoreMigratesToLatest(t *testing.T) {
 	s, _ := open(t)
-	if got := version(t, s); got != 23 {
-		t.Errorf("user_version = %d, want 23", got)
+	if got := version(t, s); got != 24 {
+		t.Errorf("user_version = %d, want 24", got)
 	}
 	var n int
 	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'slice_records'").Scan(&n); err != nil || n != 1 {
@@ -450,8 +450,8 @@ func TestEngineTableChecks(t *testing.T) {
 
 func TestPlanTables(t *testing.T) {
 	s, _ := open(t)
-	if got := version(t, s); got != 23 {
-		t.Fatalf("user_version = %d, want 23", got)
+	if got := version(t, s); got != 24 {
+		t.Fatalf("user_version = %d, want 24", got)
 	}
 	for _, table := range []string{"changes", "session_changes", "spends", "needs_you"} {
 		var n int
@@ -596,4 +596,98 @@ func TestRunOutcomeChecks(t *testing.T) {
 	if _, err := s.db.Exec(`INSERT INTO run_outcomes (run_id, item, verdict, commit_sha, vouched_by, at) VALUES (1, 1, 'judged', 'c', 'v', ?)`, now); err != nil {
 		t.Errorf("a valid outcome was refused: %v", err)
 	}
+}
+
+// runVerdictColumns lists the columns migration 24 adds to runs.
+var runVerdictColumns = []string{"verdict", "verdict_commit", "verdict_reasons", "verdict_at"}
+
+func runColumns(t *testing.T, s *Store) map[string]bool {
+	t.Helper()
+	rows, err := s.db.Query("SELECT name FROM pragma_table_info('runs')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		got[name] = true
+	}
+	return got
+}
+
+func TestFreshStoreHasTheRunVerdictColumns(t *testing.T) {
+	s, _ := open(t)
+	cols := runColumns(t, s)
+	for _, c := range runVerdictColumns {
+		if !cols[c] {
+			t.Errorf("runs has no column %s", c)
+		}
+	}
+	t.Logf("runs columns: %v", cols)
+}
+
+// TestMigration24AddsTheRunVerdictColumns checks that a store at version 23
+// holding a run migrates to 24 keeping the run, with the four verdict columns
+// NULL until a verdict is decided.
+func TestMigration24AddsTheRunVerdictColumns(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "physa.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms {
+		if m.n > 23 {
+			break
+		}
+		body, err := migrationFiles.ReadFile("migrations/" + m.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(body)); err != nil {
+			t.Fatalf("%s: %v", m.name, err)
+		}
+	}
+	const at = "2026-12-01T09:00:00Z"
+	for _, q := range []string{
+		`INSERT INTO runs (id, pursuit_id, change_id, plan_revision, level, state, commit_sha, started_at) VALUES (7, 1, 1, 1, 0, 'running', 'abc', '` + at + `')`,
+		"PRAGMA user_version = 23",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	db.Close()
+
+	s, err := Open(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := version(t, s); got != 24 {
+		t.Errorf("user_version = %d, want 24", got)
+	}
+	cols := runColumns(t, s)
+	for _, c := range runVerdictColumns {
+		if !cols[c] {
+			t.Errorf("runs has no column %s after the upgrade", c)
+		}
+	}
+	var commit string
+	var verdict, vcommit, reasons, vat sql.NullString
+	if err := s.db.QueryRow("SELECT commit_sha, verdict, verdict_commit, verdict_reasons, verdict_at FROM runs WHERE id = 7").
+		Scan(&commit, &verdict, &vcommit, &reasons, &vat); err != nil {
+		t.Fatal(err)
+	}
+	if commit != "abc" || verdict.Valid || vcommit.Valid || reasons.Valid || vat.Valid {
+		t.Errorf("run 7 = %q %v %v %v %v; want the run kept and all four columns NULL", commit, verdict, vcommit, reasons, vat)
+	}
+	t.Logf("run 7 kept, verdict columns NULL")
 }

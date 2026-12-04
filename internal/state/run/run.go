@@ -62,6 +62,20 @@ const (
 	KindFinding = "finding"
 )
 
+// GateKind is the intent Result and Outcome write, so internal/state/gate decides the verdict again.
+const GateKind = "run.gate"
+
+// GatePayload is a gate intent's payload: the run, the store directory, and
+// the run's commit, branch, pursuit and change as that transaction had them.
+type GatePayload struct {
+	Run     int64  `json:"run"`
+	Store   string `json:"store"`
+	Commit  string `json:"commit"`
+	Branch  string `json:"branch"`
+	Pursuit string `json:"pursuit"`
+	Change  string `json:"change"`
+}
+
 // SaidByHarness is who said a finding: the harness, never Physa.
 const SaidByHarness = "harness"
 
@@ -324,7 +338,10 @@ func Result(ctx context.Context, s work.Submitter, in ResultIn) (Run, error) {
 		if out, err = Lookup(tx, r.ID); err != nil {
 			return err
 		}
-		return event(tx, "run.result", out, map[string]any{"branch": in.Branch, "commit": sha, "pr": in.PR})
+		if err := event(tx, "run.result", out, map[string]any{"branch": in.Branch, "commit": sha, "pr": in.PR}); err != nil {
+			return err
+		}
+		return gate(tx, out)
 	})
 	return out, err
 }
@@ -461,9 +478,18 @@ func report(ctx context.Context, s work.Submitter, id int64, kind string,
 		if out.ID, err = res.LastInsertId(); err != nil {
 			return err
 		}
-		return event(tx, "run."+kind, r, fields)
+		if err := event(tx, "run."+kind, r, fields); err != nil || kind != KindOutcome {
+			return err
+		}
+		return gate(tx, r)
 	})
 	return out, err
+}
+
+// gate writes the run's gate intent, after the event of the write it follows.
+func gate(tx *state.Tx, r Run) error {
+	_, err := tx.Intent(GateKind, GatePayload{Run: r.ID, Store: tx.StoreDir(), Commit: r.Commit, Branch: r.Branch, Pursuit: r.Pursuit, Change: r.Change})
+	return err
 }
 
 // stale reports whether an outcome for commit is stale on a run whose latest

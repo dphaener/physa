@@ -19,6 +19,7 @@ import (
 	"github.com/dphaener/physa/internal/plan"
 	"github.com/dphaener/physa/internal/signal"
 	"github.com/dphaener/physa/internal/state"
+	stategate "github.com/dphaener/physa/internal/state/gate"
 	stateplan "github.com/dphaener/physa/internal/state/plan"
 	staterun "github.com/dphaener/physa/internal/state/run"
 	"github.com/dphaener/physa/internal/state/work"
@@ -108,6 +109,9 @@ func newEnv(t *testing.T, held bool, set func(*Options)) *env {
 	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 	so := state.Options{StoreDir: e.store, Now: func() time.Time { return now }}
 	so.Timers, so.Intents = e.sup.Kinds()
+	// A result or an outcome writes the gate's intent; with no forge, the
+	// gate decides the verdict and sends nothing.
+	so.Intents = append(so.Intents, stategate.Options(e.o.Env, nil)...)
 	if e.st, err = state.Open(st, so); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +217,9 @@ func (e *env) ended(id int64) staterun.Run {
 	return e.run(id)
 }
 
-// events is the run's events, oldest first, a run.state with its state.
+// events is the run's events, oldest first, a run.state with its state. The
+// gate's run.verdict is left out: it follows a result or an outcome whenever
+// the gate's intent is carried out, and is not the supervisor's to write.
 func (e *env) events(id int64) []string {
 	e.t.Helper()
 	evs, err := e.st.Events(bg, 500)
@@ -222,7 +228,7 @@ func (e *env) events(id int64) []string {
 	}
 	var out []string
 	for i := len(evs) - 1; i >= 0; i-- {
-		if ev := evs[i]; ev.Subject == "run" && ev.SubjectID == id {
+		if ev := evs[i]; ev.Subject == "run" && ev.SubjectID == id && ev.Kind != "run.verdict" {
 			var d struct{ State string }
 			if err := json.Unmarshal(ev.Data, &d); err != nil {
 				e.t.Fatal(err)

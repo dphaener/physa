@@ -123,6 +123,10 @@ Acceptance items
 Reports
   none yet
 
+Verdict
+  held
+    the run has no result yet
+
 Still lacks
   the result: its branch, commit and pull request
   an outcome for item 1: %s
@@ -203,6 +207,10 @@ func TestShowRunEndedInError(t *testing.T) {
 	}
 	text := te.showText(id)
 	wantLines(t, text, "last state     error", "over           yes, ended "+ideacli.When(out.Run.Ended), "why it ended   the build broke")
+	wantIn(t, text, "\nVerdict\n  none\n\nStill lacks\n")
+	if out.Verdict.Verdict != "none" || len(out.Verdict.Reasons) != 0 || out.Verdict.Commit != "" {
+		t.Errorf("verdict = %+v, want none with no reasons", out.Verdict)
+	}
 	_, lacks, _ := strings.Cut(text, "\nStill lacks\n")
 	want := fmt.Sprintf("  the result: its branch, commit and pull request\n  an outcome for item 1: %s\n  an outcome for item 2: %s\n  an outcome for item 3: %s\n", item1, item2, item3)
 	if lacks != want {
@@ -306,6 +314,13 @@ Calls
 Findings, the harness's word
   %s  lint  info  fine  said by the harness
 
+Verdict
+  held
+    the run has no result yet
+    acceptance item 1 has outcomes, but none counts while there is no result
+    acceptance item 2 has no outcome
+    acceptance item 3 has no outcome
+
 Still lacks
   the result: its branch, commit and pull request
   an outcome for item 2: %s
@@ -313,6 +328,7 @@ Still lacks
 `, id, ideacli.When(out.Run.Started), item1, shaA, item2, item3,
 		ideacli.When(out.Outcomes[0].At), shaA, ideacli.When(out.Asks[0].At), ideacli.When(out.Calls[0].At), ideacli.When(out.Findings[0].At),
 		item2, item3)
+	te.settled()
 	if text := te.showText(id); text != want {
 		t.Errorf("text =\n%s\nwant\n%s", text, want)
 	}

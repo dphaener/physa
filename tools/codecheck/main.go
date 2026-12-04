@@ -94,6 +94,7 @@ var engineSide = []string{
 	"internal/progress",
 	"internal/pursuitcli",
 	"internal/repos",
+	"internal/runcli",
 	"internal/signal",
 	"internal/state",
 	"internal/tokens",

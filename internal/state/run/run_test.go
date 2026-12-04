@@ -598,3 +598,216 @@ func TestShowUnknownRunIsRefused(t *testing.T) {
 	e := newEnv(t)
 	e.refused(ErrUnknownRun, func() error { _, err := Show(bg, e.s, 42); return err })
 }
+
+// setItems revises the plan: flag with the acceptance items, and docs; with
+// no flag, docs alone.
+func (e *env) setItems(flag bool, items ...string) {
+	e.t.Helper()
+	e.c.tick()
+	var p plan.Plan
+	if flag {
+		p.Changes = append(p.Changes, plan.Change{Name: "flag", Capability: "ideas", What: "Do flag.", Acceptance: items})
+	}
+	p.Changes = append(p.Changes, plan.Change{Name: "docs", Capability: "ideas", What: "Do docs.", Acceptance: []string{"it reads well"}})
+	if _, err := stateplan.Set(bg, e.s, stateplan.SetIn{Pursuit: "quiet", Reason: "the items change", Person: "ana", Plan: p}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// threeItems is a run on flag created from a revision with three items.
+func (e *env) threeItems() Run {
+	e.t.Helper()
+	e.setItems(true, "it works", "failure case: it refuses", "it is documented")
+	return e.create("flag")
+}
+
+// outcomeFor stores an outcome with the verdict and returns its report.
+func (e *env) outcomeFor(id int64, item int, sha, verdict string) Report {
+	e.t.Helper()
+	e.c.tick()
+	rep, err := Outcome(bg, e.s, OutcomeIn{Run: id, Item: item, Verdict: verdict, Commit: sha, VouchedBy: "checker"})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return rep
+}
+
+// shown is the id of the outcome each item shows, 0 for none.
+func shown(d Detail) []int64 {
+	out := []int64{}
+	for _, it := range d.Acceptance {
+		if it.Outcome == nil {
+			out = append(out, 0)
+		} else {
+			out = append(out, it.Outcome.ID)
+		}
+	}
+	return out
+}
+
+func texts(d Detail) []string {
+	var out []string
+	for i, it := range d.Acceptance {
+		if it.Item != i+1 {
+			return []string{fmt.Sprintf("item %d at place %d", it.Item, i+1)}
+		}
+		out = append(out, it.Text)
+	}
+	return out
+}
+
+func TestShowWritesNothing(t *testing.T) {
+	e := newEnv(t)
+	r := e.threeItems()
+	e.outcome(r.ID, 1, shaA)
+	e.result(r.ID, shaA)
+	tables := []string{"events", "runs", "run_outcomes", "run_asks", "run_calls", "run_findings"}
+	counts := func() []int {
+		var n []int
+		for _, table := range tables {
+			n = append(n, e.count(table))
+		}
+		return n
+	}
+	before, rows := counts(), e.dump()
+	e.c.tick()
+	for range 2 {
+		e.show(r.ID)
+	}
+	if after := counts(); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatalf("rows of %v = %v after show, want %v", tables, after, before)
+	}
+	if e.dump() != rows {
+		t.Fatalf("show changed a row")
+	}
+}
+
+func TestShowItemsAreTheRecordedRevisions(t *testing.T) {
+	recorded := "[it works failure case: it refuses it is documented]"
+	for _, c := range []struct {
+		name  string
+		flag  bool
+		items []string
+	}{
+		{"items reordered", true, []string{"it is documented", "it works", "failure case: it refuses"}},
+		{"items' text changed", true, []string{"it works well", "failure case: it says why", "it is documented twice"}},
+		{"change dropped", false, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			r := e.threeItems()
+			if got := fmt.Sprint(texts(e.show(r.ID))); got != recorded {
+				t.Fatalf("before the revision, items = %s, want %s", got, recorded)
+			}
+			e.setItems(c.flag, c.items...)
+			d := e.show(r.ID)
+			if got := fmt.Sprint(texts(d)); got != recorded {
+				t.Fatalf("after the revision, items = %s, want the recorded revision's %s", got, recorded)
+			}
+			if d.PlanRevision != r.PlanRevision {
+				t.Fatalf("revision = %d, want %d", d.PlanRevision, r.PlanRevision)
+			}
+		})
+	}
+}
+
+// failsToShow checks Show gives an error, not a refusal, naming each of says,
+// and no items.
+func (e *env) failsToShow(id int64, says ...string) {
+	e.t.Helper()
+	d, err := Show(bg, e.s, id)
+	if err == nil {
+		e.t.Fatalf("show = %+v, want an error", d)
+	}
+	if errors.As(err, new(*work.Refusal)) {
+		e.t.Fatalf("err %v is a Refusal, want a plain error", err)
+	}
+	for _, s := range says {
+		if !strings.Contains(err.Error(), s) {
+			e.t.Errorf("message %q does not name %s", err, s)
+		}
+	}
+	if d.Acceptance != nil || d.ID != 0 {
+		e.t.Fatalf("show gave %+v with its error, want nothing", d)
+	}
+	e.t.Logf("error: %v", err)
+}
+
+func TestShowMissingRevisionIsAnError(t *testing.T) {
+	e := newEnv(t)
+	r := e.threeItems()
+	if _, err := e.st.DB().Exec(`UPDATE runs SET plan_revision = 99 WHERE id = ?`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.failsToShow(r.ID, `"quiet"`, "revision 99")
+}
+
+func TestShowChangeMissingFromRevisionIsAnError(t *testing.T) {
+	e := newEnv(t)
+	r := e.threeItems()
+	// The change old was in revision 1 only; the run recorded a later one.
+	if _, err := e.st.DB().Exec(`UPDATE runs SET change_id = (SELECT id FROM changes WHERE name = 'old') WHERE id = ?`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.failsToShow(r.ID, `"old"`, fmt.Sprintf("revision %d", r.PlanRevision), `"quiet"`)
+}
+
+func TestShowItemOutcomesBeforeAResult(t *testing.T) {
+	e := newEnv(t)
+	r := e.threeItems()
+	if got := fmt.Sprint(shown(e.show(r.ID))); got != "[0 0 0]" {
+		t.Fatalf("a fresh run's items show %s, want none", got)
+	}
+	e.outcomeFor(r.ID, 1, shaA, "failed")
+	first := e.outcomeFor(r.ID, 1, shaB, "passed")
+	e.outcomeFor(r.ID, 3, shaB, "failed")
+	third := e.outcomeFor(r.ID, 3, shaA, "judged")
+	d := e.show(r.ID)
+	if got, want := fmt.Sprint(shown(d)), fmt.Sprint([]int64{first.ID, 0, third.ID}); got != want {
+		t.Fatalf("items show %s, want the newest per item and none for item 2: %s", got, want)
+	}
+	if o := d.Acceptance[2].Outcome; o.Verdict != "judged" || o.Commit != shaA || o.VouchedBy != "checker" || o.Stale {
+		t.Fatalf("item 3 shows %+v, want the judged outcome for A", o)
+	}
+}
+
+func TestShowItemOutcomesAfterAResult(t *testing.T) {
+	e := newEnv(t)
+	r := e.threeItems()
+	forA := e.outcomeFor(r.ID, 1, shaA, "passed")
+	e.outcomeFor(r.ID, 2, shaB, "passed")
+	e.result(r.ID, shaA)
+	if got, want := fmt.Sprint(shown(e.show(r.ID))), fmt.Sprint([]int64{forA.ID, 0, 0}); got != want {
+		t.Fatalf("after a result for A, items show %s, want only A's outcomes: %s", got, want)
+	}
+	// A later outcome for an old commit never hides one for the result's.
+	e.outcomeFor(r.ID, 1, shaB, "failed")
+	if got, want := fmt.Sprint(shown(e.show(r.ID))), fmt.Sprint([]int64{forA.ID, 0, 0}); got != want {
+		t.Fatalf("after a later outcome for B, items show %s, want %s", got, want)
+	}
+	e.result(r.ID, sha256)
+	if got := fmt.Sprint(shown(e.show(r.ID))); got != "[0 0 0]" {
+		t.Fatalf("after a result for another commit, items show %s, want none", got)
+	}
+	e.result(r.ID, shaA)
+	d := e.show(r.ID)
+	if got, want := fmt.Sprint(shown(d)), fmt.Sprint([]int64{forA.ID, 0, 0}); got != want {
+		t.Fatalf("back at A, items show %s, want A's outcomes again: %s", got, want)
+	}
+	if d.Acceptance[0].Outcome.Stale {
+		t.Fatalf("item 1 shows a stale outcome: %+v", d.Acceptance[0].Outcome)
+	}
+}
+
+func TestShowItemPastTheEndBelongsToNoItem(t *testing.T) {
+	e := newEnv(t)
+	r := e.threeItems()
+	past := e.outcomeFor(r.ID, 4, shaA, "passed")
+	d := e.show(r.ID)
+	if len(d.Outcomes) != 1 || d.Outcomes[0].ID != past.ID || d.Outcomes[0].Item != 4 {
+		t.Fatalf("outcomes = %+v, want the one for item 4", d.Outcomes)
+	}
+	if got := fmt.Sprint(shown(d)); got != "[0 0 0]" || len(d.Acceptance) != 3 {
+		t.Fatalf("items show %s, want three with none", got)
+	}
+}

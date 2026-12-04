@@ -3,21 +3,37 @@ package run
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"time"
 
 	"github.com/dphaener/physa/internal/state"
+	stateplan "github.com/dphaener/physa/internal/state/plan"
 	"github.com/dphaener/physa/internal/state/work"
 )
 
 // Reads run as commands that write nothing, as work's and plan's do.
 
-// Detail is a run and every report on it, oldest first.
+// Detail is a run and every report on it, oldest first, with the acceptance
+// items of its change in the plan revision the run recorded, in the plan's
+// order.
 type Detail struct {
 	Run
-	Outcomes []OutcomeRecord
-	Asks     []AskRecord
-	Calls    []CallRecord
-	Findings []FindingRecord
+	Outcomes   []OutcomeRecord
+	Asks       []AskRecord
+	Calls      []CallRecord
+	Findings   []FindingRecord
+	Acceptance []AcceptanceItem
+}
+
+// AcceptanceItem is one acceptance item of the run's change: its place in the
+// list from 1, its text and the outcome it shows, nil for none. Once the run
+// has a result, that is the newest outcome stored for the item with the
+// result's commit; before any result, the newest outcome stored for the item.
+// Newest is the order stored, never the time.
+type AcceptanceItem struct {
+	Item    int
+	Text    string
+	Outcome *OutcomeRecord
 }
 
 // OutcomeRecord is a stored outcome. Stale is worked out on read, never
@@ -52,8 +68,10 @@ type FindingRecord struct {
 }
 
 // Show returns the run with its outcomes, asks, calls and findings, oldest
-// first, each outcome's Stale worked out against the run's latest result. An
-// unknown run is refused.
+// first, each outcome's Stale worked out against the run's latest result, and
+// its acceptance items from the plan revision it recorded, never the plan's
+// latest. An unknown run is refused; a revision or change that can't be found
+// is an error.
 func Show(ctx context.Context, s work.Submitter, id int64) (Detail, error) {
 	var d Detail
 	err := s.Submit(ctx, func(tx *state.Tx) error {
@@ -99,7 +117,7 @@ func Show(ctx context.Context, s work.Submitter, id int64) (Detail, error) {
 			}); err != nil {
 			return err
 		}
-		return each(tx, `SELECT id, check_name, level, text, said_by, at FROM run_findings WHERE run_id = ? ORDER BY id`, id,
+		if err := each(tx, `SELECT id, check_name, level, text, said_by, at FROM run_findings WHERE run_id = ? ORDER BY id`, id,
 			func(rows *sql.Rows) (err error) {
 				var f FindingRecord
 				var at string
@@ -108,9 +126,49 @@ func Show(ctx context.Context, s work.Submitter, id int64) (Detail, error) {
 				}
 				d.Findings = append(d.Findings, f)
 				return err
-			})
+			}); err != nil {
+			return err
+		}
+		d.Acceptance, err = acceptance(tx, r, d.Outcomes)
+		return err
 	})
-	return d, err
+	if err != nil {
+		return Detail{}, err
+	}
+	return d, nil
+}
+
+// acceptance reads the acceptance items of the run's change from the plan
+// revision the run recorded, each with the outcome it shows among outcomes,
+// which are in the order stored. An outcome whose item is not in the list
+// belongs to no item.
+func acceptance(tx *state.Tx, r Run, outcomes []OutcomeRecord) ([]AcceptanceItem, error) {
+	var pursuitID int64
+	if err := tx.QueryRow(`SELECT pursuit_id FROM runs WHERE id = ?`, r.ID).Scan(&pursuitID); err != nil {
+		return nil, err
+	}
+	changes, err := stateplan.RevisionChanges(tx, pursuitID, r.PlanRevision)
+	if err != nil {
+		return nil, fmt.Errorf("run %d: %w", r.ID, err)
+	}
+	for _, c := range changes {
+		if c.Name != r.Change {
+			continue
+		}
+		items := make([]AcceptanceItem, len(c.Acceptance))
+		for i, text := range c.Acceptance {
+			items[i] = AcceptanceItem{Item: i + 1, Text: text}
+		}
+		for _, o := range outcomes {
+			if o.Item < 1 || o.Item > len(items) || (r.Commit != "" && o.Commit != r.Commit) {
+				continue
+			}
+			shown := o
+			items[o.Item-1].Outcome = &shown
+		}
+		return items, nil
+	}
+	return nil, fmt.Errorf("run %d: the plan revision %d of the pursuit %q has no change %q", r.ID, r.PlanRevision, r.Pursuit, r.Change)
 }
 
 // each runs query for the run and calls scan on every row.

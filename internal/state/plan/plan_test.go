@@ -667,3 +667,55 @@ func TestProgress(t *testing.T) {
 		t.Errorf("needs = %+v", f.Needs)
 	}
 }
+
+func TestRevisionChanges(t *testing.T) {
+	e := newEnv(t)
+	e.pursuit("quiet", 0)
+	e.set("quiet", "", "flag", "docs")
+	e.set("quiet", "docs went first", "docs")
+	var pursuitID int64
+	if err := e.st.DB().QueryRow(`SELECT id FROM pursuits WHERE slug = 'quiet'`).Scan(&pursuitID); err != nil {
+		t.Fatal(err)
+	}
+	read := func(id int64, n int) (changes []plan.Change, err error) {
+		t.Helper()
+		before := e.counts()
+		if serr := e.s.Submit(bg, func(tx *state.Tx) error {
+			changes, err = RevisionChanges(tx, id, n)
+			return nil
+		}); serr != nil {
+			t.Fatal(serr)
+		}
+		if after := e.counts(); after != before {
+			t.Fatalf("the read wrote: %s, then %s", before, after)
+		}
+		return changes, err
+	}
+	for n, want := range map[int][]string{1: {"flag", "docs"}, 2: {"docs"}} {
+		changes, err := read(pursuitID, n)
+		if err != nil {
+			t.Fatalf("revision %d: %v", n, err)
+		}
+		if got := plan.Names(plan.Plan{Changes: changes}); !slices.Equal(got, want) {
+			t.Fatalf("revision %d has %v, want %v", n, got, want)
+		}
+		if changes[0].Acceptance[1] != "failure case: it says why" {
+			t.Fatalf("revision %d's first change = %+v, want its acceptance items", n, changes[0])
+		}
+	}
+	for _, c := range []struct {
+		id   int64
+		n    int
+		says []string
+	}{{pursuitID, 3, []string{`"quiet"`, "revision 3"}}, {pursuitID, 0, []string{`"quiet"`, "revision 0"}}, {pursuitID + 100, 1, []string{"revision 1", strconv.FormatInt(pursuitID+100, 10)}}} {
+		changes, err := read(c.id, c.n)
+		if err == nil || changes != nil {
+			t.Fatalf("pursuit %d revision %d = %v, %v; want an error and no changes", c.id, c.n, changes, err)
+		}
+		for _, s := range c.says {
+			if !strings.Contains(err.Error(), s) {
+				t.Errorf("message %q does not name %s", err, s)
+			}
+		}
+	}
+}

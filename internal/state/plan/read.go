@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/dphaener/physa/internal/plan"
@@ -94,7 +95,7 @@ func detail(tx *state.Tx, pu pursuit, history bool) (Detail, error) {
 	}
 	last := revs[len(revs)-1]
 	d := Detail{Pursuit: pu.slug, N: last.N, Replans: last.N - 1, Reason: last.Reason, Person: last.Person, At: last.At}
-	if err := json.Unmarshal([]byte(bodies[len(bodies)-1]), &d.Changes); err != nil {
+	if d.Changes, err = decode(bodies[len(bodies)-1]); err != nil {
 		return Detail{}, err
 	}
 	if history {
@@ -124,7 +125,7 @@ func revisions(tx *state.Tx, pursuitID int64) ([]Revision, []string, error) {
 			return nil, nil, err
 		}
 		var changes []plan.Change
-		if err := json.Unmarshal([]byte(body), &changes); err != nil {
+		if changes, err = decode(body); err != nil {
 			return nil, nil, err
 		}
 		r.Changes = plan.Names(plan.Plan{Changes: changes})
@@ -132,6 +133,32 @@ func revisions(tx *state.Tx, pursuitID int64) ([]Revision, []string, error) {
 		bodies = append(bodies, body)
 	}
 	return revs, bodies, rows.Err()
+}
+
+// RevisionChanges returns the changes of revision n of the pursuit's plan, read
+// in tx, whatever revisions came after it. A revision that is not there is an
+// error naming the pursuit and n, never an empty list.
+func RevisionChanges(tx *state.Tx, pursuitID int64, n int) ([]plan.Change, error) {
+	var body string
+	err := tx.QueryRow(`SELECT r.changes FROM plan_revisions r JOIN plans p ON p.id = r.plan_id WHERE p.pursuit_id = ? AND r.n = ?`,
+		pursuitID, n).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		var slug string
+		if err := tx.QueryRow(`SELECT slug FROM pursuits WHERE id = ?`, pursuitID).Scan(&slug); err != nil {
+			return nil, fmt.Errorf("no plan revision %d: no pursuit has the id %d", n, pursuitID)
+		}
+		return nil, fmt.Errorf("the pursuit %q has no plan revision %d", slug, n)
+	} else if err != nil {
+		return nil, err
+	}
+	return decode(body)
+}
+
+// decode reads a revision's stored changes.
+func decode(body string) ([]plan.Change, error) {
+	var changes []plan.Change
+	err := json.Unmarshal([]byte(body), &changes)
+	return changes, err
 }
 
 // Current returns the pursuit and planned change the session works on, read

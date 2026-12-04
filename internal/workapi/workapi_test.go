@@ -39,7 +39,7 @@ type env struct {
 // loaded machine, an engine's first call can pass the 5s call deadlines
 // (enginecli's, ideacli's and enginestart's).
 //
-// newEnv runs an engine with the eight methods in this process, on a short
+// newEnv runs an engine with the API's methods in this process, on a short
 // temporary directory, with a new git repo, and dials it.
 func newEnv(t *testing.T) *env {
 	return newEnvNaming(t, &fakeForge{}, func(context.Context, string) string { return "" })
@@ -59,8 +59,24 @@ func (*fakeForge) MergedPRs(context.Context, time.Time, int) ([]forge.PR, bool, 
 
 // newEnvNaming is newEnv with the evidence kinds registered on a forge (the
 // poll runs in the engine, nothing reaches GitHub) and name as the
-// person-namer idea.add uses when the person is left out.
+// person-namer idea.add and run.stop use when the person is left out. The
+// engine is built with Engine, so it starts and stops runs, with durations
+// short enough for a test.
 func newEnvNaming(t *testing.T, ff forge.Forge, name func(context.Context, string) string) *env {
+	t.Helper()
+	return startEnv(t, ff, func(genv []string, base state.Options) (engineMethods, state.Options, func()) {
+		return Engine(EngineIn{Env: genv, Name: name, State: base, Grace: 200 * time.Millisecond, ResultTimeout: 2 * time.Second, StopTimeout: 2 * time.Second})
+	})
+}
+
+// engineMethods is what an engine calls with its state opener to get its
+// methods.
+type engineMethods = func(get func(ctx context.Context, repo string) (*state.State, error)) []api.Method
+
+// startEnv runs an engine whose methods, state options and close build
+// makes from the engine's environment and the base state options, which hold
+// the evidence kinds on ff. The close is called once the engine has returned.
+func startEnv(t *testing.T, ff forge.Forge, build func(genv []string, base state.Options) (engineMethods, state.Options, func())) *env {
 	t.Helper()
 	tmp, err := os.MkdirTemp("", "px")
 	if err != nil {
@@ -80,11 +96,11 @@ func newEnvNaming(t *testing.T, ff forge.Forge, name func(context.Context, strin
 		t.Fatal(err)
 	}
 	dir := filepath.Join(tmp, "physa")
+	methods, opts, closeRuns := build(genv, state.Options{Timers: timers, Intents: intents})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- engine.Run(ctx, engine.Options{Env: genv, Dir: dir, Idle: time.Minute, Version: "test", Methods: Methods(genv, name),
-			State: state.Options{Timers: timers, Intents: intents}})
+		done <- engine.Run(ctx, engine.Options{Env: genv, Dir: dir, Idle: time.Minute, Version: "test", Methods: methods, State: opts})
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -93,6 +109,7 @@ func newEnvNaming(t *testing.T, ff forge.Forge, name func(context.Context, strin
 		case <-time.After(5 * time.Second):
 			t.Error("Run did not return after its context was cancelled")
 		}
+		closeRuns()
 	})
 	p, err := engine.PathsIn(dir)
 	if err != nil {
@@ -241,7 +258,7 @@ func TestBadRequests(t *testing.T) {
 func TestDescribeShowsEachMethod(t *testing.T) {
 	e := newEnv(t)
 	for _, m := range []string{"idea.add", "idea.list", "idea.show", "pursuit.start", "pursuit.list", "pursuit.show", "pursuit.stop", "plan.set", "plan.show", "pursuit.work", "pursuit.spend", "evidence.list",
-		"run.create", "run.result", "run.state", "run.outcome", "run.ask", "run.call", "run.finding", "run.show"} {
+		"run.create", "run.start", "run.stop", "run.result", "run.state", "run.outcome", "run.ask", "run.call", "run.finding", "run.show"} {
 		var d api.Description
 		if err := e.c.Call(context.Background(), "api.describe", api.DescribeInput{Name: m}, &d); err != nil {
 			t.Fatalf("describe %s: %v", m, err)
@@ -257,7 +274,7 @@ func TestDescribeShowsEachMethod(t *testing.T) {
 	if err := e.c.Call(context.Background(), "api.list", nil, &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list) < 20+2 {
+	if len(list) < 22+2 {
 		t.Errorf("api.list has %d methods", len(list))
 	}
 }
@@ -265,7 +282,7 @@ func TestDescribeShowsEachMethod(t *testing.T) {
 func TestPersonOnly(t *testing.T) {
 	t.Parallel()
 	for m, want := range map[string]bool{"pursuit.start": true, "pursuit.stop": true, "pursuit.list": false, "idea.add": false, "plan.set": false,
-		"run.create": false, "run.result": false, "run.state": false, "run.outcome": false, "run.ask": false, "run.call": false, "run.finding": false, "run.show": false} {
+		"run.create": false, "run.start": false, "run.stop": false, "run.result": false, "run.state": false, "run.outcome": false, "run.ask": false, "run.call": false, "run.finding": false, "run.show": false} {
 		if PersonOnly(m) != want {
 			t.Errorf("PersonOnly(%s) = %v", m, !want)
 		}

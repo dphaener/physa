@@ -1,8 +1,10 @@
 // Package run records runs and what a harness reports on them in the engine's
 // store: a run of the team's harness on one planned change, its result, its
-// state, and the outcomes, asks, calls and findings the harness reports. Each
-// write is one command in one transaction with its one event. Run records live
-// only in the store and never enter the map.
+// state, and the outcomes, asks, calls and findings the harness reports. It
+// also starts a run, writing with it the intent that starts its process and
+// the timer that watches it, and stops one, in the state stopped that only the
+// engine sets. Each write is one command in one transaction with its one
+// event. Run records live only in the store and never enter the map.
 package run
 
 import (
@@ -47,6 +49,10 @@ const (
 	StateDone    = "done"
 	StateError   = "error"
 )
+
+// StateStopped is the state of a run a person stopped: only the engine sets
+// it, through Stop, and it ends the run. A harness can't report it.
+const StateStopped = "stopped"
 
 // The kinds of report a harness makes on a run.
 const (
@@ -117,7 +123,8 @@ type FindingIn struct {
 
 // Run is a run's record. PlanRevision is the plan's revision it was created
 // from. Branch, Commit and PR are empty before a result, EndReason is an
-// error's reason, and the run is over exactly when Ended is not zero.
+// error's reason or who stopped the run ("stopped by <who>"), and the run is
+// over exactly when Ended is not zero.
 type Run struct {
 	ID                                               int64
 	Pursuit, Change                                  string
@@ -181,8 +188,9 @@ func tail(s string) string {
 	return s
 }
 
-// lookup reads a run's record, or refuses naming the id.
-func lookup(tx *state.Tx, id int64) (Run, error) {
+// Lookup reads a run's record, or refuses naming the id. It runs in the
+// caller's transaction, as an intent's Record or a timer's Fire does.
+func Lookup(tx *state.Tx, id int64) (Run, error) {
 	r := Run{ID: id}
 	var started, ended string
 	err := tx.QueryRow(`SELECT pu.slug, c.name, r.plan_revision, r.level, r.state, coalesce(r.branch, ''), coalesce(r.commit_sha, ''),
@@ -211,54 +219,87 @@ func event(tx *state.Tx, kind string, r Run, fields map[string]any) error {
 	return tx.Event(kind, "run", r.ID, "", data)
 }
 
+// ending says how an ended run ended, to follow "the run N": at its pull
+// request, in error (with its reason when asked and there is one), or stopped
+// by whom.
+func ending(r Run, reason bool) string {
+	switch {
+	case r.State == StateStopped && r.EndReason != "":
+		return "was " + r.EndReason
+	case r.State == StateStopped:
+		return "was stopped"
+	case r.State == StateError && reason && r.EndReason != "":
+		return "has ended in error: " + r.EndReason
+	case r.State == StateError:
+		return "has ended in error"
+	}
+	return "has ended at its pull request"
+}
+
 // Create starts a run on the pursuit's planned change in state working, with
 // event run.created. It records the plan's current revision, read in the same
 // transaction. An unknown pursuit, a change not in its plan and a level
 // outside 0 to 3 are refused.
 func Create(ctx context.Context, s work.Submitter, in CreateIn) (Run, error) {
-	if in.Level < 0 || in.Level > 3 {
-		return Run{}, refuse(ErrBadLevel, "the level %d is not 0, 1, 2 or 3", in.Level)
+	if err := level(in.Level); err != nil {
+		return Run{}, err
 	}
 	var out Run
-	err := s.Submit(ctx, func(tx *state.Tx) error {
-		var pursuitID, changeID int64
-		err := tx.QueryRow(`SELECT id FROM pursuits WHERE slug = ?`, in.Pursuit).Scan(&pursuitID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return refuse(work.ErrUnknownPursuit, "no pursuit has the slug %q", in.Pursuit)
-		} else if err != nil {
-			return err
-		}
-		err = tx.QueryRow(`SELECT id FROM changes WHERE pursuit_id = ? AND name = ? AND planned = 1`, pursuitID, in.Change).Scan(&changeID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return refuse(ErrUnknownChange, "the pursuit %q has no planned change %q", in.Pursuit, in.Change)
-		} else if err != nil {
-			return err
-		}
-		var revision int
-		if err := tx.QueryRow(`SELECT max(r.n) FROM plan_revisions r JOIN plans p ON p.id = r.plan_id WHERE p.pursuit_id = ?`,
-			pursuitID).Scan(&revision); err != nil {
-			return err
-		}
-		res, err := tx.Exec(`INSERT INTO runs (pursuit_id, change_id, plan_revision, level, state, started_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			pursuitID, changeID, revision, in.Level, StateWorking, stamp(tx.Now()))
-		if err != nil {
-			return err
-		}
-		id, err := res.LastInsertId()
-		if err != nil {
-			return err
-		}
-		if out, err = lookup(tx, id); err != nil {
-			return err
-		}
-		return event(tx, "run.created", out, map[string]any{"plan_revision": revision, "level": in.Level, "state": StateWorking})
+	err := s.Submit(ctx, func(tx *state.Tx) (err error) {
+		out, err = create(tx, in)
+		return err
 	})
 	return out, err
 }
 
+func level(n int) error {
+	if n < 0 || n > 3 {
+		return refuse(ErrBadLevel, "the level %d is not 0, 1, 2 or 3", n)
+	}
+	return nil
+}
+
+// create is Create's command, which Start shares: the run's row and its
+// event run.created.
+func create(tx *state.Tx, in CreateIn) (Run, error) {
+	var pursuitID, changeID int64
+	err := tx.QueryRow(`SELECT id FROM pursuits WHERE slug = ?`, in.Pursuit).Scan(&pursuitID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Run{}, refuse(work.ErrUnknownPursuit, "no pursuit has the slug %q", in.Pursuit)
+	} else if err != nil {
+		return Run{}, err
+	}
+	err = tx.QueryRow(`SELECT id FROM changes WHERE pursuit_id = ? AND name = ? AND planned = 1`, pursuitID, in.Change).Scan(&changeID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Run{}, refuse(ErrUnknownChange, "the pursuit %q has no planned change %q", in.Pursuit, in.Change)
+	} else if err != nil {
+		return Run{}, err
+	}
+	var revision int
+	if err := tx.QueryRow(`SELECT max(r.n) FROM plan_revisions r JOIN plans p ON p.id = r.plan_id WHERE p.pursuit_id = ?`,
+		pursuitID).Scan(&revision); err != nil {
+		return Run{}, err
+	}
+	res, err := tx.Exec(`INSERT INTO runs (pursuit_id, change_id, plan_revision, level, state, started_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		pursuitID, changeID, revision, in.Level, StateWorking, stamp(tx.Now()))
+	if err != nil {
+		return Run{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Run{}, err
+	}
+	out, err := Lookup(tx, id)
+	if err != nil {
+		return Run{}, err
+	}
+	return out, event(tx, "run.created", out, map[string]any{"plan_revision": revision, "level": in.Level, "state": StateWorking})
+}
+
 // Result stores where the run's work ended up, with event run.result, and ends
 // the run. A later result replaces the earlier one and keeps the end time. A
-// result for a run that ended in error is refused: a retry is a new run.
+// result for a run that ended in error or was stopped is refused: a retry is a
+// new run.
 func Result(ctx context.Context, s work.Submitter, in ResultIn) (Run, error) {
 	if err := need(field{"branch", &in.Branch}, field{"pr", &in.PR}); err != nil {
 		return Run{}, err
@@ -269,18 +310,18 @@ func Result(ctx context.Context, s work.Submitter, in ResultIn) (Run, error) {
 	}
 	var out Run
 	err = s.Submit(ctx, func(tx *state.Tx) error {
-		r, err := lookup(tx, in.Run)
+		r, err := Lookup(tx, in.Run)
 		if err != nil {
 			return err
 		}
-		if !r.Ended.IsZero() && r.State == StateError {
-			return refuse(ErrEnded, "the run %d has ended in error; it takes no result: a retry is a new run", r.ID)
+		if !r.Ended.IsZero() && (r.State == StateError || r.State == StateStopped) {
+			return refuse(ErrEnded, "the run %d %s; it takes no result: a retry is a new run", r.ID, ending(r, false))
 		}
 		if _, err := tx.Exec(`UPDATE runs SET branch = ?, commit_sha = ?, pr = ?, ended_at = coalesce(ended_at, ?) WHERE id = ?`,
 			in.Branch, sha, in.PR, stamp(tx.Now()), r.ID); err != nil {
 			return err
 		}
-		if out, err = lookup(tx, r.ID); err != nil {
+		if out, err = Lookup(tx, r.ID); err != nil {
 			return err
 		}
 		return event(tx, "run.result", out, map[string]any{"branch": in.Branch, "commit": sha, "pr": in.PR})
@@ -290,8 +331,9 @@ func Result(ctx context.Context, s work.Submitter, in ResultIn) (Run, error) {
 
 // SetState stores the run's state, with event run.state. Only error ends the
 // run, with its reason when given; any other state with a reason is refused,
-// and so is every state for an ended run. A stderr tail, when given, replaces
-// the one kept, cut to its last TailMax bytes.
+// and so is stopped, which only Stop sets, and every state for an ended run.
+// A stderr tail, when given, replaces the one kept, cut to its last TailMax
+// bytes.
 func SetState(ctx context.Context, s work.Submitter, in StateIn) (Run, error) {
 	st := strings.TrimSpace(in.State)
 	if !states[st] {
@@ -304,16 +346,12 @@ func SetState(ctx context.Context, s work.Submitter, in StateIn) (Run, error) {
 	keep := tail(in.StderrTail)
 	var out Run
 	err := s.Submit(ctx, func(tx *state.Tx) error {
-		r, err := lookup(tx, in.Run)
+		r, err := Lookup(tx, in.Run)
 		if err != nil {
 			return err
 		}
 		if !r.Ended.IsZero() {
-			how := "at its pull request"
-			if r.State == StateError {
-				how = "in error"
-			}
-			return refuse(ErrEnded, "the run %d has ended %s; it takes no further state", r.ID, how)
+			return refuse(ErrEnded, "the run %d %s; it takes no further state", r.ID, ending(r, false))
 		}
 		var ended sql.NullString
 		if st == StateError {
@@ -332,7 +370,7 @@ func SetState(ctx context.Context, s work.Submitter, in StateIn) (Run, error) {
 		if _, err := tx.Exec(q+` WHERE id = ?`, append(args, r.ID)...); err != nil {
 			return err
 		}
-		if out, err = lookup(tx, r.ID); err != nil {
+		if out, err = Lookup(tx, r.ID); err != nil {
 			return err
 		}
 		return event(tx, "run.state", out, fields)
@@ -408,7 +446,7 @@ func report(ctx context.Context, s work.Submitter, id int64, kind string,
 	insert func(*state.Tx, Run) (sql.Result, map[string]any, error), base func(Run) Report) (Report, error) {
 	var out Report
 	err := s.Submit(ctx, func(tx *state.Tx) error {
-		r, err := lookup(tx, id)
+		r, err := Lookup(tx, id)
 		if err != nil {
 			return err
 		}

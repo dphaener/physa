@@ -121,6 +121,13 @@ func (e *Env) Who(dir string, stderr io.Writer) string {
 // Call connects to the engine in the settings directory, starting it when it
 // is not running, and calls method within callTimeout.
 func (e *Env) Call(method string, params, result any) error {
+	return e.CallWithin(callTimeout, method, params, result)
+}
+
+// CallWithin is Call bounded by within instead of callTimeout, for a call the
+// engine may rightly take longer to answer, such as run.stop, which waits for
+// a run's stop command and its process to end.
+func (e *Env) CallWithin(within time.Duration, method string, params, result any) error {
 	dir, err := configdir.Dir(e.Getenv)
 	if err != nil {
 		return err
@@ -132,7 +139,7 @@ func (e *Env) Call(method string, params, result any) error {
 		return err
 	}
 	defer c.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
 	return c.Call(ctx, method, params, result)
 }

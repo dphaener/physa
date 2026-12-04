@@ -8,6 +8,20 @@ type CreateIn struct {
 	Level   int    `json:"level" desc:"The run's level, 0 to 3."`
 }
 
+// StartIn is run.start's input.
+type StartIn struct {
+	Repo    string `json:"repo" desc:"The repo, as an absolute path to it or to a directory inside it."`
+	Pursuit string `json:"pursuit" desc:"The pursuit's slug."`
+	Change  string `json:"change" desc:"The planned change the run works on."`
+}
+
+// StopIn is run.stop's input.
+type StopIn struct {
+	Repo string `json:"repo" desc:"The repo, as an absolute path to it or to a directory inside it."`
+	Run  int64  `json:"run" desc:"The run's id."`
+	By   string `json:"by,omitempty" desc:"Who stops the run; left out, the person's name."`
+}
+
 // ResultIn is run.result's input.
 type ResultIn struct {
 	Repo   string `json:"repo" desc:"The repo, as an absolute path to it or to a directory inside it."`
@@ -67,14 +81,14 @@ type Out struct {
 	Change       string `json:"change" desc:"The planned change."`
 	PlanRevision int    `json:"plan_revision" desc:"The plan's revision it was created from."`
 	Level        int    `json:"level" desc:"The run's level, 0 to 3."`
-	State        string `json:"state" desc:"The last state reported: working, blocked, done or error. It doesn't say whether the run is over; ended does."`
+	State        string `json:"state" desc:"The last state reported: working, blocked, done, error or stopped. It doesn't say whether the run is over; ended does."`
 	Branch       string `json:"branch,omitempty" desc:"The branch of its work."`
 	Commit       string `json:"commit,omitempty" desc:"The sha of its latest result."`
 	PR           string `json:"pr,omitempty" desc:"The url of its pull request."`
-	EndReason    string `json:"end_reason,omitempty" desc:"Why it ended in error, when given."`
+	EndReason    string `json:"end_reason,omitempty" desc:"Why it ended in error, or who stopped it, when given."`
 	StderrTail   string `json:"stderr_tail,omitempty" desc:"The end of the harness's stderr."`
 	Started      string `json:"started" desc:"When it started, RFC 3339 in UTC."`
-	Ended        string `json:"ended,omitempty" desc:"When it ended, RFC 3339 in UTC; set by a result or an error, and left out until then."`
+	Ended        string `json:"ended,omitempty" desc:"When it ended, RFC 3339 in UTC; set by a result, an error or a stop, and left out until then."`
 }
 
 // ReportOut is one thing a harness reported on a run.

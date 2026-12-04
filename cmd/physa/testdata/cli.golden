@@ -15,7 +15,7 @@ Commands:
   pursuit   List, show and stop pursuits, set and show a pursuit's plan, and say which change a session works on. Only a person stops a pursuit: inside an agent's session it is refused. A slug left out is chosen from a list on a terminal.
   evidence  List the facts observed in version control and the forge, newest first: changes landed and reverted, a merged PR's lead time and its CI result. It reads what the engine stored and polls nothing.
   harness   Check the harness binding, the team's commands that bind Physa's harness contract. Bare, it checks.
-  run       Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may report and show.
+  run       Start a run of a planned change in a terminal the engine owns, or stop one. Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may start, stop, report and show.
   skill     Set up, check, print and remove Physa's skill, the guide a person's agent loads to use Physa's commands and terms. setup writes a short stub into Claude Code's skills directory (~/.claude/skills/physa) that tells the agent to run `physa skill show`, and adds a session hook to ~/.claude/settings.json that runs Physa when a session starts; for Codex, OpenCode and Pi, each when found by its config directory or its binary on PATH, it writes the same stub once to ~/.agents/skills/physa, and for Codex adds the hook to its hooks.json (Codex runs it once the person trusts it in /hooks; OpenCode and Pi have no hook Physa can install); status lists the four agents, found or not, and says whether each stub and hook is current, stale, missing or unsupported; remove deletes the stubs and takes out only Physa's hook entries. setup and remove ask on a terminal and need --yes off one, and never touch a SKILL.md Physa did not write or a hooks file Physa cannot edit. A bare skill is status.
   engine    Start, check and stop the machine's one engine: a bare engine prints its status. status and the api commands start the engine when it is not running; stop never does.
   api       Call the engine's API by name, for debugging: a bare api lists its methods. Each command starts the engine when it is not running.
@@ -40,7 +40,7 @@ Commands:
   pursuit   List, show and stop pursuits, set and show a pursuit's plan, and say which change a session works on. Only a person stops a pursuit: inside an agent's session it is refused. A slug left out is chosen from a list on a terminal.
   evidence  List the facts observed in version control and the forge, newest first: changes landed and reverted, a merged PR's lead time and its CI result. It reads what the engine stored and polls nothing.
   harness   Check the harness binding, the team's commands that bind Physa's harness contract. Bare, it checks.
-  run       Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may report and show.
+  run       Start a run of a planned change in a terminal the engine owns, or stop one. Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may start, stop, report and show.
   skill     Set up, check, print and remove Physa's skill, the guide a person's agent loads to use Physa's commands and terms. setup writes a short stub into Claude Code's skills directory (~/.claude/skills/physa) that tells the agent to run `physa skill show`, and adds a session hook to ~/.claude/settings.json that runs Physa when a session starts; for Codex, OpenCode and Pi, each when found by its config directory or its binary on PATH, it writes the same stub once to ~/.agents/skills/physa, and for Codex adds the hook to its hooks.json (Codex runs it once the person trusts it in /hooks; OpenCode and Pi have no hook Physa can install); status lists the four agents, found or not, and says whether each stub and hook is current, stale, missing or unsupported; remove deletes the stubs and takes out only Physa's hook entries. setup and remove ask on a terminal and need --yes off one, and never touch a SKILL.md Physa did not write or a hooks file Physa cannot edit. A bare skill is status.
   engine    Start, check and stop the machine's one engine: a bare engine prints its status. status and the api commands start the engine when it is not running; stop never does.
   api       Call the engine's API by name, for debugging: a bare api lists its methods. Each command starts the engine when it is not running.
@@ -65,7 +65,7 @@ Commands:
   pursuit   List, show and stop pursuits, set and show a pursuit's plan, and say which change a session works on. Only a person stops a pursuit: inside an agent's session it is refused. A slug left out is chosen from a list on a terminal.
   evidence  List the facts observed in version control and the forge, newest first: changes landed and reverted, a merged PR's lead time and its CI result. It reads what the engine stored and polls nothing.
   harness   Check the harness binding, the team's commands that bind Physa's harness contract. Bare, it checks.
-  run       Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may report and show.
+  run       Start a run of a planned change in a terminal the engine owns, or stop one. Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may start, stop, report and show.
   skill     Set up, check, print and remove Physa's skill, the guide a person's agent loads to use Physa's commands and terms. setup writes a short stub into Claude Code's skills directory (~/.claude/skills/physa) that tells the agent to run `physa skill show`, and adds a session hook to ~/.claude/settings.json that runs Physa when a session starts; for Codex, OpenCode and Pi, each when found by its config directory or its binary on PATH, it writes the same stub once to ~/.agents/skills/physa, and for Codex adds the hook to its hooks.json (Codex runs it once the person trusts it in /hooks; OpenCode and Pi have no hook Physa can install); status lists the four agents, found or not, and says whether each stub and hook is current, stale, missing or unsupported; remove deletes the stubs and takes out only Physa's hook entries. setup and remove ask on a terminal and need --yes off one, and never touch a SKILL.md Physa did not write or a hooks file Physa cannot edit. A bare skill is status.
   engine    Start, check and stop the machine's one engine: a bare engine prints its status. status and the api commands start the engine when it is not running; stop never does.
   api       Call the engine's API by name, for debugging: a bare api lists its methods. Each command starts the engine when it is not running.
@@ -89,7 +89,7 @@ Commands:
   pursuit   List, show and stop pursuits, set and show a pursuit's plan, and say which change a session works on. Only a person stops a pursuit: inside an agent's session it is refused. A slug left out is chosen from a list on a terminal.
   evidence  List the facts observed in version control and the forge, newest first: changes landed and reverted, a merged PR's lead time and its CI result. It reads what the engine stored and polls nothing.
   harness   Check the harness binding, the team's commands that bind Physa's harness contract. Bare, it checks.
-  run       Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may report and show.
+  run       Start a run of a planned change in a terminal the engine owns, or stop one. Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may start, stop, report and show.
   skill     Set up, check, print and remove Physa's skill, the guide a person's agent loads to use Physa's commands and terms. setup writes a short stub into Claude Code's skills directory (~/.claude/skills/physa) that tells the agent to run `physa skill show`, and adds a session hook to ~/.claude/settings.json that runs Physa when a session starts; for Codex, OpenCode and Pi, each when found by its config directory or its binary on PATH, it writes the same stub once to ~/.agents/skills/physa, and for Codex adds the hook to its hooks.json (Codex runs it once the person trusts it in /hooks; OpenCode and Pi have no hook Physa can install); status lists the four agents, found or not, and says whether each stub and hook is current, stale, missing or unsupported; remove deletes the stubs and takes out only Physa's hook entries. setup and remove ask on a terminal and need --yes off one, and never touch a SKILL.md Physa did not write or a hooks file Physa cannot edit. A bare skill is status.
   engine    Start, check and stop the machine's one engine: a bare engine prints its status. status and the api commands start the engine when it is not running; stop never does.
   api       Call the engine's API by name, for debugging: a bare api lists its methods. Each command starts the engine when it is not running.
@@ -114,7 +114,7 @@ Commands:
   pursuit   List, show and stop pursuits, set and show a pursuit's plan, and say which change a session works on. Only a person stops a pursuit: inside an agent's session it is refused. A slug left out is chosen from a list on a terminal.
   evidence  List the facts observed in version control and the forge, newest first: changes landed and reverted, a merged PR's lead time and its CI result. It reads what the engine stored and polls nothing.
   harness   Check the harness binding, the team's commands that bind Physa's harness contract. Bare, it checks.
-  run       Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may report and show.
+  run       Start a run of a planned change in a terminal the engine owns, or stop one. Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may start, stop, report and show.
   skill     Set up, check, print and remove Physa's skill, the guide a person's agent loads to use Physa's commands and terms. setup writes a short stub into Claude Code's skills directory (~/.claude/skills/physa) that tells the agent to run `physa skill show`, and adds a session hook to ~/.claude/settings.json that runs Physa when a session starts; for Codex, OpenCode and Pi, each when found by its config directory or its binary on PATH, it writes the same stub once to ~/.agents/skills/physa, and for Codex adds the hook to its hooks.json (Codex runs it once the person trusts it in /hooks; OpenCode and Pi have no hook Physa can install); status lists the four agents, found or not, and says whether each stub and hook is current, stale, missing or unsupported; remove deletes the stubs and takes out only Physa's hook entries. setup and remove ask on a terminal and need --yes off one, and never touch a SKILL.md Physa did not write or a hooks file Physa cannot edit. A bare skill is status.
   engine    Start, check and stop the machine's one engine: a bare engine prints its status. status and the api commands start the engine when it is not running; stop never does.
   api       Call the engine's API by name, for debugging: a bare api lists its methods. Each command starts the engine when it is not running.
@@ -432,22 +432,42 @@ Check the harness binding, .physa/harness.toml: say which level of the harness c
 $ physa run --help
 exit 0
 --- stdout
-usage: physa run state <state> [--reason <text>] [--run <run>] [--json]
+usage: physa run start <pursuit> <change> [--json]
+       physa run stop <run> [--json]
+       physa run state <state> [--reason <text>] [--run <run>] [--json]
        physa run ask <text> [--run <run>] [--json]
        physa run call <choice> --reason <text> [--run <run>] [--json]
        physa run finding --check <name> --level <level> <text> [--run <run>] [--json]
        physa run outcome --item <n> --verdict <verdict> --commit <sha> --by <who> [--run <run>] [--json]
        physa run show <run> [--json]
 
-Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may report and show.
+Start a run of a planned change in a terminal the engine owns, or stop one. Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may start, stop, report and show.
 
 Commands:
+  start    Start a run of a planned change: the engine runs the harness binding's start command (.physa/harness.toml) in a terminal it owns and replies once the run exists, never waiting for it to end. The run's state then comes from what the process reports, and its result from the binding's result command.
+  stop     Stop a run: the engine runs the stop command, ends the run's process and ends the run in the state stopped, saying who stopped it: the person, or the agent's session on the person's behalf. A run that has already ended is refused, naming how it ended.
   state    Report the run's state: working, blocked, done or error. Only error ends the run, and --reason, which says why, goes only with it.
   ask      Record an ask: what the run needs from a person, an answer, a choice or a permission.
   call     Record a call: a small choice the run made on a person's behalf to keep going, with its reason, left for that person to check.
   finding  Record a finding: what one of the harness's checks found, at a level the harness names. It is the harness's word, never Physa's.
   outcome  Record the harness's verdict on one acceptance item of the run's change, for a commit: passed, failed or judged, and who vouches for it. Items count from 1. An outcome for a commit other than the run's latest result's is stale.
   show     Show a run: the run, its acceptance items with their outcomes, every report on it, and what its record still lacks. The items are those of the plan revision the run recorded. A finding is the harness's word, never Physa's.
+--- stderr
+
+$ physa run start --help
+exit 0
+--- stdout
+usage: physa run start <pursuit> <change> [--json]
+
+Start a run of a planned change: the engine runs the harness binding's start command (.physa/harness.toml) in a terminal it owns and replies once the run exists, never waiting for it to end. The run's state then comes from what the process reports, and its result from the binding's result command.
+--- stderr
+
+$ physa run stop --help
+exit 0
+--- stdout
+usage: physa run stop <run> [--json]
+
+Stop a run: the engine runs the stop command, ends the run's process and ends the run in the state stopped, saying who stopped it: the person, or the agent's session on the person's behalf. A run that has already ended is refused, naming how it ended.
 --- stderr
 
 $ physa run state --help
@@ -1259,6 +1279,22 @@ usage: physa harness check [--json]
 
 Check the harness binding, .physa/harness.toml: say which level of the harness contract the repo meets and name every missing or unknown key. It runs none of the bound commands.
 
+$ physa run start
+exit 2
+--- stdout
+--- stderr
+usage: physa run start <pursuit> <change> [--json]
+
+Start a run of a planned change: the engine runs the harness binding's start command (.physa/harness.toml) in a terminal it owns and replies once the run exists, never waiting for it to end. The run's state then comes from what the process reports, and its result from the binding's result command.
+
+$ physa run stop
+exit 2
+--- stdout
+--- stderr
+usage: physa run stop <run> [--json]
+
+Stop a run: the engine runs the stop command, ends the run's process and ends the run in the state stopped, saying who stopped it: the person, or the agent's session on the person's behalf. A run that has already ended is refused, naming how it ended.
+
 $ physa run state
 exit 2
 --- stdout
@@ -1319,16 +1355,20 @@ $ physa run --bogus
 exit 2
 --- stdout
 --- stderr
-usage: physa run state <state> [--reason <text>] [--run <run>] [--json]
+usage: physa run start <pursuit> <change> [--json]
+       physa run stop <run> [--json]
+       physa run state <state> [--reason <text>] [--run <run>] [--json]
        physa run ask <text> [--run <run>] [--json]
        physa run call <choice> --reason <text> [--run <run>] [--json]
        physa run finding --check <name> --level <level> <text> [--run <run>] [--json]
        physa run outcome --item <n> --verdict <verdict> --commit <sha> --by <who> [--run <run>] [--json]
        physa run show <run> [--json]
 
-Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may report and show.
+Start a run of a planned change in a terminal the engine owns, or stop one. Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may start, stop, report and show.
 
 Commands:
+  start    Start a run of a planned change: the engine runs the harness binding's start command (.physa/harness.toml) in a terminal it owns and replies once the run exists, never waiting for it to end. The run's state then comes from what the process reports, and its result from the binding's result command.
+  stop     Stop a run: the engine runs the stop command, ends the run's process and ends the run in the state stopped, saying who stopped it: the person, or the agent's session on the person's behalf. A run that has already ended is refused, naming how it ended.
   state    Report the run's state: working, blocked, done or error. Only error ends the run, and --reason, which says why, goes only with it.
   ask      Record an ask: what the run needs from a person, an answer, a choice or a permission.
   call     Record a call: a small choice the run made on a person's behalf to keep going, with its reason, left for that person to check.
@@ -1401,7 +1441,7 @@ Commands:
   pursuit   List, show and stop pursuits, set and show a pursuit's plan, and say which change a session works on. Only a person stops a pursuit: inside an agent's session it is refused. A slug left out is chosen from a list on a terminal.
   evidence  List the facts observed in version control and the forge, newest first: changes landed and reverted, a merged PR's lead time and its CI result. It reads what the engine stored and polls nothing.
   harness   Check the harness binding, the team's commands that bind Physa's harness contract. Bare, it checks.
-  run       Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may report and show.
+  run       Start a run of a planned change in a terminal the engine owns, or stop one. Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record still lacks. Agents may start, stop, report and show.
   skill     Set up, check, print and remove Physa's skill, the guide a person's agent loads to use Physa's commands and terms. setup writes a short stub into Claude Code's skills directory (~/.claude/skills/physa) that tells the agent to run `physa skill show`, and adds a session hook to ~/.claude/settings.json that runs Physa when a session starts; for Codex, OpenCode and Pi, each when found by its config directory or its binary on PATH, it writes the same stub once to ~/.agents/skills/physa, and for Codex adds the hook to its hooks.json (Codex runs it once the person trusts it in /hooks; OpenCode and Pi have no hook Physa can install); status lists the four agents, found or not, and says whether each stub and hook is current, stale, missing or unsupported; remove deletes the stubs and takes out only Physa's hook entries. setup and remove ask on a terminal and need --yes off one, and never touch a SKILL.md Physa did not write or a hooks file Physa cannot edit. A bare skill is status.
   engine    Start, check and stop the machine's one engine: a bare engine prints its status. status and the api commands start the engine when it is not running; stop never does.
   api       Call the engine's API by name, for debugging: a bare api lists its methods. Each command starts the engine when it is not running.

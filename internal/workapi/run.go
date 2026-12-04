@@ -5,6 +5,7 @@ import (
 
 	"github.com/dphaener/physa/client/run"
 	"github.com/dphaener/physa/internal/api"
+	"github.com/dphaener/physa/internal/engine/runs"
 	staterun "github.com/dphaener/physa/internal/state/run"
 )
 
@@ -46,10 +47,11 @@ func reportOut(r staterun.Report) run.ReportOut {
 	return run.ReportOut{ID: r.ID, Stale: r.Stale, SaidBy: r.SaidBy}
 }
 
-// runMethods are the eight methods on runs: seven record a run and what its
-// harness reports on it, each one command with one event, and run.show reads
-// them with no event.
-func runMethods(g getter) []api.Method {
+// runMethods are the ten methods on runs: run.start and run.stop start a
+// run's process and stop it through the supervisor sup, seven record a run
+// and what its harness reports on it, each one command with one event, and
+// run.show reads them with no event.
+func runMethods(g getter, name func(context.Context, string) string, sup *runs.Supervisor) []api.Method {
 	const (
 		repo       = `"repo":"/home/me/code/shop"`
 		sha        = "0123456789abcdef0123456789abcdef01234567"
@@ -57,7 +59,7 @@ func runMethods(g getter) []api.Method {
 		reportJSON = `{"id":1,"stale":false}`
 		runNotes   = "An unknown run replies bad_request naming it."
 	)
-	return []api.Method{
+	return append(startStopMethods(g, name, sup),
 		api.Define("run.create", "Starts a run of a planned change, in the state working.",
 			[]string{"The pursuit and the change must exist and the change must be in the pursuit's current plan; the level is 0 to 3. Anything else replies bad_request naming the problem.",
 				"plan_revision is read from the pursuit's current plan and kept for the run's life, so an outcome's item counts in that revision."},
@@ -84,7 +86,7 @@ func runMethods(g getter) []api.Method {
 			}),
 		api.Define("run.state", "Sets a run's state: working, blocked, done or error.",
 			[]string{"working, blocked and done are reports and never end a run; error ends it, as a result does. Whether a run is over is its ended time, never its state.",
-				"Any state for an ended run, a late error included, replies bad_request saying how it ended. reason is optional and only goes with error.",
+				"Any state for an ended run, a stopped one or a late error included, replies bad_request saying how it ended; stopped is set only by the engine, through run.stop. reason is optional and only goes with error.",
 				"stderr_tail is optional and kept to its last 4096 bytes.", runNotes},
 			`{`+repo+`,"run":1,"state":"done"}`, runJSON,
 			func(ctx context.Context, _ *api.Conn, in run.StateIn) (run.Out, error) {
@@ -159,5 +161,5 @@ func runMethods(g getter) []api.Method {
 				}
 				return showOut(d), nil
 			}),
-	}
+	)
 }

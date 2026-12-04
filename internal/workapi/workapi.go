@@ -1,4 +1,4 @@
-// Package workapi is the engine's API for ideas, pursuits and evidence: twenty methods (ideas, pursuits, plans, evidence and runs), typed once, each change one command with its event.
+// Package workapi is the engine's API for ideas, pursuits and evidence: twenty-two methods (ideas, pursuits, plans, evidence and runs), typed once, each change one command with its event.
 package workapi
 
 import (
@@ -9,6 +9,7 @@ import (
 
 	"github.com/dphaener/physa/client"
 	"github.com/dphaener/physa/internal/api"
+	"github.com/dphaener/physa/internal/engine/runs"
 	"github.com/dphaener/physa/internal/repos"
 	"github.com/dphaener/physa/internal/signal"
 	"github.com/dphaener/physa/internal/state"
@@ -86,18 +87,21 @@ func pursuitDetailOut(d work.PursuitDetail) client.PursuitOut {
 }
 
 // Methods returns what the engine calls with its state opener to get the
-// twenty methods, runs among them. env is the environment git runs in. name names who adds an
+// twenty-two methods, runs among them. env is the environment git runs in. name names who adds an
 // idea when idea.add leaves the person out: the person running Physa on this
-// machine, named as the CLI names them; "" when no name can be had.
+// machine, named as the CLI names them; "" when no name can be had. It holds
+// no run supervisor, so run.start and run.stop reply an internal error:
+// Engine builds an engine that starts runs.
 func Methods(env []string, name func(ctx context.Context, dir string) string) func(get func(ctx context.Context, repo string) (*state.State, error)) []api.Method {
 	return func(get func(ctx context.Context, repo string) (*state.State, error)) []api.Method {
-		return methods(get, env, name)
+		return methods(get, env, name, nil)
 	}
 }
 
-// methods returns the twenty methods, runs among them, reading and changing the state get
-// opens for the repo each call names, with git run in env.
-func methods(get func(ctx context.Context, repo string) (*state.State, error), env []string, name func(context.Context, string) string) []api.Method {
+// methods returns the twenty-two methods, runs among them, reading and changing the state get
+// opens for the repo each call names, with git run in env and runs started
+// and stopped through sup.
+func methods(get func(ctx context.Context, repo string) (*state.State, error), env []string, name func(context.Context, string) string, sup *runs.Supervisor) []api.Method {
 	g := getter(get)
 	const (
 		repo        = `"repo":"/home/me/code/shop"`
@@ -105,7 +109,7 @@ func methods(get func(ctx context.Context, repo string) (*state.State, error), e
 		pursuitJSON = `{"slug":"try-a-quiet-mode","idea":"try-a-quiet-mode","idea_text":"Try a quiet mode","person":"ann","appetite":200000,"spent":0,"state":"active","created_at":"2026-11-22T10:00:00Z","started_at":"2026-11-22T10:00:00Z"}`
 		slugNotes   = "An unknown slug replies bad_request naming it."
 	)
-	return append(append(append(planMethods(g, env), evidenceMethods(g)...), runMethods(g)...), []api.Method{
+	return append(append(append(planMethods(g, env), evidenceMethods(g)...), runMethods(g, name, sup)...), []api.Method{
 		api.Define("idea.add", "Adds an idea, owned by the person who adds it.",
 			[]string{"The slug is made from the text (up to five words) and numbered when taken; a slug that is given and taken replies bad_request.",
 				"Left out, the person is named as the CLI names them: their setting, else their forge login, else their git email; when none can be had it replies bad_request.",

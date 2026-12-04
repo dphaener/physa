@@ -114,7 +114,9 @@ func (g group) engineRun(f *flags, args []string, _, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	env := g.st.Environ() // git's, wherever the engine runs it
-	err = engine.Run(ctx, engine.Options{Dir: dir, Idle: idle, Version: g.version, Env: env, Methods: workapi.Methods(env, g.namePerson), State: workapi.StateOptions(env)})
+	methods, opts, closeRuns := workapi.Engine(workapi.EngineIn{Env: env, Name: g.namePerson, State: workapi.StateOptions(env)})
+	err = engine.Run(ctx, engine.Options{Dir: dir, Idle: idle, Version: g.version, Env: env, Methods: methods, State: opts})
+	closeRuns() // the engine has returned: end the run processes it held
 	var running *engine.RunningError
 	if errors.As(err, &running) {
 		failed(stderr, "engine run", err)

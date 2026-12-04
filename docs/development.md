@@ -30,6 +30,8 @@ go run ./cmd/physa check          # your branch's changes against the map
 
 CI runs all of these except the last, and its `latency` job runs the benchmarks described below. It doesn't check trailers yet, so `physa check` (range `origin/main..HEAD` by default) is how you catch a missing or wrong `Capability:` trailer before review does.
 
+The engine's pty (`internal/engine/pty`) has code for Linux and for macOS, and its tests run a real shell on a real terminal, so they run only on those two. On Linux, check that the macOS side still builds with `GOOS=darwin go build ./... && GOOS=darwin go vet ./internal/engine/...`. That builds and vets it and never runs it.
+
 The default test run has no timing thresholds. Speed is measured by `BenchmarkIndex` (in `internal/mapindex`) and `BenchmarkSlice` (in `internal/mapslice`), which time the map's read paths on a generated map of 100 capabilities. CI's `latency` job runs them and fails when a case's median is at or past its budget of 50 ms (01 §9a). To run them yourself:
 
 ```sh

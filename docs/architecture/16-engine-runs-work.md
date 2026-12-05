@@ -76,7 +76,7 @@ Acceptance items name a command or a test (the owner's Q5); prose items stay all
 
 ## 5. Running agents
 
-The engine starts an agent interactively in a terminal it owns, or in a Rex tab where Rex runs, not with `claude -p`. Tested on 2026-11-26: `claude -p` emits no OSC 7501; an interactive Claude Code reports `working` then `done` when its terminal answers the protocol's query. That terminal also lets a person watch a run (03 `headless-watchable`). Blocked states are tested before this ships.
+The engine starts an agent interactively in a terminal it owns, or in a Rex tab where Rex runs, not with `claude -p`. Tested on 2026-11-26: `claude -p` emits no OSC 7501; an interactive Claude Code reports `working` then `done` when its terminal answers the protocol's query. That terminal also lets a person watch a run (03 `headless-watchable`). Blocked states are tested before this ships. Tested on 2026-12-03 with Claude Code 2.1.334, started by `physa run start` in the engine's terminal with its default permissions, with a request to run a shell command: it reported `working`, then two seconds later `blocked` while it waited for permission, both through OSC 7501 and stored by the engine, and the command did not run. It kept waiting for more than 3 minutes with nothing typed, and `physa run stop` ended it in under a second.
 
 Physa may emit OSC 7501 itself, so its runs and Needs you show where a terminal shows program status.
 
@@ -93,7 +93,7 @@ These are the owner's calls, and this design carries them into the core:
 
 ## 7. What the engine needs that it doesn't have
 
-Runs, sessions, asks, calls, findings and outcomes in the store; the loop and its timers; the terminal for agents; the TOML file; supervision (03 §7: stalls, slots, cleanup). Runs and their reports exist in the store, with the run methods and `run.show` (03 §23), and a harness reports with the `physa run` commands (`state`, `ask`, `call`, `finding`, `outcome`) and shows a run with `physa run show`. The TOML file's loader and `physa harness check` exist. Most of 03 already designs these; this design narrows what a run is and what the engine checks.
+Runs, sessions, asks, calls, findings and outcomes in the store; the loop and its timers; the terminal for agents; the TOML file; supervision (03 §7: stalls, slots, cleanup). Runs and their reports exist in the store, with the run methods and `run.show` (03 §23), and a harness reports with the `physa run` commands (`state`, `ask`, `call`, `finding`, `outcome`) and shows a run with `physa run show`. The TOML file's loader and `physa harness check` exist. The terminal for agents exists, and so does starting one run with `physa run start` and ending it with `physa run stop` (03 §24). Still missing: the loop that picks the next change and drives its runs, the gates, Needs you, and supervision beyond one run (stalls, slots, a second live run in a repo). Most of 03 already designs these; this design narrows what a run is and what the engine checks.
 
 ## 8. What stays out
 

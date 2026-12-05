@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -48,28 +50,43 @@ func (c *clock) tick() {
 }
 
 type env struct {
-	t  *testing.T
-	s  *state.State
-	st *store.Store
-	c  *clock
+	t    *testing.T
+	s    *state.State
+	st   *store.Store
+	c    *clock
+	dir  string        // the store directory, <repo>/.git/physa
+	hold chan struct{} // the start kind's Do waits on it
 }
 
 // newEnv opens a scratch store with the pursuit "quiet", whose plan has the
-// changes flag and docs; a later revision dropped the change old.
-func newEnv(t *testing.T) *env {
+// changes flag and docs; a later revision dropped the change old. The run
+// kinds are registered (see startKinds).
+func newEnv(t *testing.T) *env { return openEnv(t, true) }
+
+// openEnv is newEnv, with the run kinds registered or not.
+func openEnv(t *testing.T, kinds bool) *env {
 	t.Helper()
-	st, err := store.Open(bg, t.TempDir())
+	dir := filepath.Join(t.TempDir(), "repo", ".git", "physa")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(bg, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
 	c := &clock{t: time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)}
-	s, err := state.Open(st, state.Options{Now: c.Now})
+	hold := make(chan struct{})
+	o := state.Options{Now: c.Now, StoreDir: dir}
+	if kinds {
+		o.Timers, o.Intents = startKinds(hold)
+	}
+	s, err := state.Open(st, o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close(bg) })
-	e := &env{t, s, st, c}
+	e := &env{t, s, st, c, dir, hold}
 	if _, err := work.AddIdea(bg, s, work.IdeaIn{Text: "quiet", Slug: "quiet", Person: "ana"}); err != nil {
 		t.Fatal(err)
 	}

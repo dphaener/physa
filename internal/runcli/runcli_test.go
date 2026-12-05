@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/dphaener/physa/internal/command"
 	"github.com/dphaener/physa/internal/engine"
 	"github.com/dphaener/physa/internal/enginestart"
+	"github.com/dphaener/physa/internal/forge"
 	"github.com/dphaener/physa/internal/ideacli"
 	"github.com/dphaener/physa/internal/proc"
 	"github.com/dphaener/physa/internal/repos"
@@ -67,12 +69,16 @@ type tenv struct {
 	st   *sql.DB  // the store, read-only, once opened
 }
 
-// newTest runs an engine with the work methods in this process on a short
-// temporary settings directory, makes a git repo there with a map of one
-// capability and a first commit, and seeds an active pursuit whose plan has
-// one change with three acceptance items. The commands run in the repo with
-// that settings directory; nothing may start an engine and nothing is
-// interactive. Tests that call it start an engine, so they stay serial.
+// newTest runs an engine with the work methods and a run supervisor in this
+// process on a short temporary settings directory, makes a git repo there
+// with a map of one capability and a first commit, and seeds an active
+// pursuit whose plan has one change with three acceptance items. The
+// engine's environment marks an agent's session, which the processes it
+// starts must not see; its supervisor has short durations and no evidence
+// kinds, so no forge is ever called, and it is closed when the test ends.
+// The commands run in the repo with that settings directory, name the person
+// cy, and nothing may start an engine and nothing is interactive. Tests that
+// call it start an engine, so they stay serial.
 func newTest(t *testing.T) *tenv {
 	t.Helper()
 	tmp, err := os.MkdirTemp("", "px")
@@ -83,22 +89,18 @@ func newTest(t *testing.T) *tenv {
 	genv := append(slices.Clip(os.Environ()), "XDG_CONFIG_HOME="+filepath.Join(tmp, "config"))
 	te := &tenv{t: t, tmp: tmp, genv: genv}
 	te.repo = te.gitRepo(filepath.Join(tmp, "repo"))
-	capDir := filepath.Join(te.repo, ".physa", "capabilities", "alpha")
-	if err := os.MkdirAll(capDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(capDir, "index.md"), []byte("# alpha\n\nPromise of alpha.\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	putMap(t, te.repo)
 	te.git(te.repo, "add", ".")
 	te.git(te.repo, "commit", "-q", "-m", "chore: map")
 
 	dir := filepath.Join(tmp, "physa")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	eenv := append(slices.Clip(genv), "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=a-session")
+	methods, opts, closeRuns := workapi.Engine(workapi.EngineIn{Env: eenv, Name: func(context.Context, string) string { return "" },
+		Grace: 200 * time.Millisecond, ResultTimeout: 2 * time.Second, StopTimeout: 2 * time.Second})
 	go func() {
-		done <- engine.Run(ctx, engine.Options{Env: genv, Dir: dir, Idle: time.Minute, Version: "test",
-			Methods: workapi.Methods(genv, func(context.Context, string) string { return "" })})
+		done <- engine.Run(ctx, engine.Options{Env: eenv, Dir: dir, Idle: time.Minute, Version: "test", Methods: methods, State: opts})
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -107,6 +109,7 @@ func newTest(t *testing.T) *tenv {
 		case <-time.After(5 * time.Second):
 			t.Error("Run did not return after its context was cancelled")
 		}
+		closeRuns()
 	})
 	te.c = dial(t, dir)
 	t.Cleanup(func() { te.c.Close() })
@@ -118,6 +121,7 @@ func newTest(t *testing.T) *tenv {
 	te.e = &ideacli.Env{Proc: proc.State{Dir: te.repo, Wd: te.repo, Env: []string{"XDG_CONFIG_HOME=" + tmp}}}
 	te.e.Start = noStart(t)
 	te.e.IsInteractive = func() bool { return false }
+	te.e.Person = func(string, forge.Forge, io.Writer) string { return "cy" }
 	return te
 }
 

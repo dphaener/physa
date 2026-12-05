@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/dphaener/physa/internal/plan"
 	"github.com/dphaener/physa/internal/state"
 	stateplan "github.com/dphaener/physa/internal/state/plan"
 	"github.com/dphaener/physa/internal/state/work"
@@ -75,7 +76,7 @@ type FindingRecord struct {
 func Show(ctx context.Context, s work.Submitter, id int64) (Detail, error) {
 	var d Detail
 	err := s.Submit(ctx, func(tx *state.Tx) error {
-		r, err := lookup(tx, id)
+		r, err := Lookup(tx, id)
 		if err != nil {
 			return err
 		}
@@ -143,32 +144,69 @@ func Show(ctx context.Context, s work.Submitter, id int64) (Detail, error) {
 // which are in the order stored. An outcome whose item is not in the list
 // belongs to no item.
 func acceptance(tx *state.Tx, r Run, outcomes []OutcomeRecord) ([]AcceptanceItem, error) {
+	c, err := recorded(tx, r)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]AcceptanceItem, len(c.Acceptance))
+	for i, text := range c.Acceptance {
+		items[i] = AcceptanceItem{Item: i + 1, Text: text}
+	}
+	for _, o := range outcomes {
+		if o.Item < 1 || o.Item > len(items) || (r.Commit != "" && o.Commit != r.Commit) {
+			continue
+		}
+		shown := o
+		items[o.Item-1].Outcome = &shown
+	}
+	return items, nil
+}
+
+// recorded reads the run's change from the plan revision the run recorded,
+// never the plan's latest. A revision or change that can't be found is an
+// error naming the run.
+func recorded(tx *state.Tx, r Run) (plan.Change, error) {
 	var pursuitID int64
 	if err := tx.QueryRow(`SELECT pursuit_id FROM runs WHERE id = ?`, r.ID).Scan(&pursuitID); err != nil {
-		return nil, err
+		return plan.Change{}, err
 	}
 	changes, err := stateplan.RevisionChanges(tx, pursuitID, r.PlanRevision)
 	if err != nil {
-		return nil, fmt.Errorf("run %d: %w", r.ID, err)
+		return plan.Change{}, fmt.Errorf("run %d: %w", r.ID, err)
 	}
 	for _, c := range changes {
-		if c.Name != r.Change {
-			continue
+		if c.Name == r.Change {
+			return c, nil
 		}
-		items := make([]AcceptanceItem, len(c.Acceptance))
-		for i, text := range c.Acceptance {
-			items[i] = AcceptanceItem{Item: i + 1, Text: text}
-		}
-		for _, o := range outcomes {
-			if o.Item < 1 || o.Item > len(items) || (r.Commit != "" && o.Commit != r.Commit) {
-				continue
-			}
-			shown := o
-			items[o.Item-1].Outcome = &shown
-		}
-		return items, nil
 	}
-	return nil, fmt.Errorf("run %d: the plan revision %d of the pursuit %q has no change %q", r.ID, r.PlanRevision, r.Pursuit, r.Change)
+	return plan.Change{}, fmt.Errorf("run %d: the plan revision %d of the pursuit %q has no change %q", r.ID, r.PlanRevision, r.Pursuit, r.Change)
+}
+
+// SpecOf is a run and its change as the plan revision the run recorded has
+// it: what the run's spec file is written from.
+type SpecOf struct {
+	Run    Run
+	Change plan.Change
+}
+
+// Spec returns the run and its change from the plan revision the run
+// recorded, never the current one. An unknown run is refused; a revision or
+// change that can't be found is an error.
+func Spec(ctx context.Context, s work.Submitter, id int64) (SpecOf, error) {
+	var out SpecOf
+	err := s.Submit(ctx, func(tx *state.Tx) error {
+		r, err := Lookup(tx, id)
+		if err != nil {
+			return err
+		}
+		c, err := recorded(tx, r)
+		out = SpecOf{Run: r, Change: c}
+		return err
+	})
+	if err != nil {
+		return SpecOf{}, err
+	}
+	return out, nil
 }
 
 // each runs query for the run and calls scan on every row.

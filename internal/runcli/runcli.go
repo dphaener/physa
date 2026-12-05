@@ -2,10 +2,13 @@
 // its state, an ask, a call, a finding and an outcome on an acceptance item,
 // each recorded on the run --run or PHYSA_RUN names through the engine's run
 // methods, and show, which prints a run with its acceptance items, its
-// reports and what its record still lacks, as run.show replies. It adds no
+// reports and what its record still lacks, as run.show replies. Start asks
+// the engine to start a run of a planned change in a terminal it owns, and
+// stop asks it to end a run as stopped, saying who stopped it. It adds no
 // rule of its own: the engine decides what a run takes and what it lacks,
 // and the command shows its refusal. A harness reports from inside an
-// agent's session, so the command is never refused there.
+// agent's session, and agents may start and stop runs, so the command is
+// never refused there.
 package runcli
 
 import (
@@ -26,9 +29,11 @@ import (
 // runVar is the environment variable that names the run a harness reports on.
 const runVar = "PHYSA_RUN"
 
-// Command returns the run command for the process st.
+// Command returns the run command for the process st. The person who stops
+// a run is named as the other commands name them, without a forge: the
+// person file or git's email.
 func Command(st proc.State) *cobra.Command {
-	return commandFor(&ideacli.Env{Proc: st})
+	return commandFor(ideacli.New(st, nil))
 }
 
 // reports is the run command's way to the engine.
@@ -38,11 +43,13 @@ type reports struct{ *ideacli.Env }
 func commandFor(env *ideacli.Env) *cobra.Command {
 	r := reports{env}
 	return command.New("run",
-		"Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. "+
+		"Start a run of a planned change in a terminal the engine owns, or stop one. "+
+			"Report on a run as its harness: its state, an ask, a call, a finding or an outcome on an acceptance item. "+
 			"A report goes on the run --run names, else the one PHYSA_RUN names. The engine decides what a run takes: "+
 			"what it refuses is shown and the command exits non-zero. Show a run with its reports and what its record "+
-			"still lacks. Agents may report and show.",
-		[]string{usageState, usageAsk, usageCall, usageFinding, usageOutcome, usageShow}, nil,
+			"still lacks. Agents may start, stop, report and show.",
+		[]string{usageStart, usageStop, usageState, usageAsk, usageCall, usageFinding, usageOutcome, usageShow}, nil,
+		r.startCommand(), r.stopCommand(),
 		r.stateCommand(), r.askCommand(), r.callCommand(), r.findingCommand(), r.outcomeCommand(), r.showCommand())
 }
 

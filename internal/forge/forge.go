@@ -4,7 +4,8 @@
 // refresh one PR, through PRs, and never merge, approve or auto-merge one.
 // A forge that offers Merged also lists the PRs merged since a time, each
 // with its review (marked when it requests changes) and its linked issues.
-// A forge that offers Statuses sets a commit's status.
+// A forge that offers Statuses sets a commit's status, and one that offers
+// PRStates reads whether a PR is open, merged or closed.
 // A forge that offers MergedPages lists them one page at a time, and a forge
 // that limits how fast it answers says so with a RateLimit error.
 // Version control, never the
@@ -74,6 +75,27 @@ type Statuses interface {
 	// SetStatus sets the status s on the commit, a full lowercase hex id.
 	// Setting the same status twice leaves the same status.
 	SetStatus(ctx context.Context, commit string, s Status) error
+}
+
+// PRState is the state of a PR on the forge.
+type PRState string
+
+// The states of a PR.
+const (
+	// PROpen means the PR is open.
+	PROpen PRState = "open"
+	// PRMerged means the PR was merged.
+	PRMerged PRState = "merged"
+	// PRClosed means the PR was closed without merging.
+	PRClosed PRState = "closed"
+)
+
+// PRStates reads the state of a PR. It is separate from Forge because an
+// adapter may not offer it. It has no way to change a PR.
+type PRStates interface {
+	// PRState reads the state of the PR at url and changes nothing. A rate
+	// limit comes back as *RateLimit.
+	PRState(ctx context.Context, url string) (PRState, error)
 }
 
 // Logins resolves changes' authors to forge logins. It is separate from

@@ -15,14 +15,17 @@ import (
 	"github.com/dphaener/physa/internal/state/work"
 )
 
+// GitHub gives the forge of the repo at root: GitHub, the forge the engine
+// runs with in production, for the evidence poll, the gate and the loop.
+func GitHub(root string) forge.Forge { return github.New(root) }
+
 // StateOptions registers the evidence poll and its retention, and the gate
 // that decides whether a run's change is ready with the commit status it
 // sends, in every repo's state, with GitHub as the forge and git run in env,
 // for the engine to run with.
 func StateOptions(env []string) state.Options {
-	newForge := func(root string) forge.Forge { return github.New(root) }
-	timers, intents := stateevidence.Options(env, newForge)
-	return state.Options{Timers: timers, Intents: append(intents, gate.Options(env, newForge)...)}
+	timers, intents := stateevidence.Options(env, GitHub)
+	return state.Options{Timers: timers, Intents: append(intents, gate.Options(env, GitHub)...)}
 }
 
 // pursuitEvidenceMax caps the facts pursuit.show carries.

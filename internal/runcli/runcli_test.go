@@ -70,8 +70,14 @@ type tenv struct {
 	repo string
 	genv []string   // the environment of the engine's git and of te.git
 	st   *sql.DB    // the store, read-only, once opened
-	ff   *fakeForge // the forge the engine's gate sets commit statuses on
+	ff   *fakeForge // the forge the engine's gate sets commit statuses on and the loop reads PR states from
+	dir  string     // the engine's scratch settings directory
+	stop func()     // ends the running engine and its run processes and waits; nil when none runs
 }
+
+// driveEvery is the test engine's tick and forge cadence for the loop, short
+// so a test sees many looks; no test waits on it by time.
+const driveEvery = 100 * time.Millisecond
 
 // newTest runs an engine with the work methods and a run supervisor in this
 // process on a short temporary settings directory, makes a git repo there
@@ -80,7 +86,10 @@ type tenv struct {
 // engine's environment marks an agent's session, which the processes it
 // starts must not see; its supervisor has short durations, no evidence kinds
 // and the gate's kinds with the test's fake forge te.ff, so no real forge is
-// ever called, and it is closed when the test ends.
+// ever called, and it is closed when the test ends. Its loop reads PR states
+// from te.ff too, ticks every driveEvery and reads its slots file from the
+// scratch settings directory te.dir; no pursuit is driven unless a test
+// drives it.
 // The commands run in the repo with that settings directory, name the person
 // cy, and nothing may start an engine and nothing is interactive. Tests that
 // call it start an engine, so they stay serial.
@@ -98,27 +107,9 @@ func newTest(t *testing.T) *tenv {
 	te.git(te.repo, "add", ".")
 	te.git(te.repo, "commit", "-q", "-m", "chore: map")
 
-	dir := filepath.Join(tmp, "physa")
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	eenv := append(slices.Clip(genv), "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=a-session")
-	methods, opts, closeRuns := workapi.Engine(workapi.EngineIn{Env: eenv, Name: func(context.Context, string) string { return "" },
-		State: state.Options{Intents: gate.Options(eenv, func(string) forge.Forge { return te.ff })},
-		Grace: 200 * time.Millisecond, ResultTimeout: 2 * time.Second, StopTimeout: 2 * time.Second})
-	go func() {
-		done <- engine.Run(ctx, engine.Options{Env: eenv, Dir: dir, Idle: time.Minute, Version: "test", Methods: methods, State: opts})
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Error("Run did not return after its context was cancelled")
-		}
-		closeRuns()
-	})
-	te.c = dial(t, dir)
-	t.Cleanup(func() { te.c.Close() })
+	te.dir = filepath.Join(tmp, "physa")
+	t.Cleanup(func() { te.stopEngine() })
+	te.startEngine()
 
 	te.must("idea.add", map[string]any{"text": "Try a quiet mode", "person": "ann"}, nil)
 	te.must("pursuit.start", map[string]any{"slug": pursuitSlug, "appetite": "100k", "signal": goodSignal, "person": "ann"}, nil)
@@ -129,6 +120,57 @@ func newTest(t *testing.T) *tenv {
 	te.e.IsInteractive = func() bool { return false }
 	te.e.Person = func(string, forge.Forge, io.Writer) string { return "cy" }
 	return te
+}
+
+// startEngine runs an engine as newTest describes on the test's settings
+// directory and store, and dials it as te.c. te.stop ends it.
+func (te *tenv) startEngine() {
+	te.t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	eenv := append(slices.Clip(te.genv), "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=a-session")
+	ff := func(string) forge.Forge { return te.ff }
+	methods, opts, closeRuns := workapi.Engine(workapi.EngineIn{Env: eenv, Name: func(context.Context, string) string { return "" },
+		State: state.Options{Intents: gate.Options(eenv, ff)},
+		Grace: 200 * time.Millisecond, ResultTimeout: 2 * time.Second, StopTimeout: 2 * time.Second,
+		Dir: te.dir, Forge: ff, DriveEvery: driveEvery, DriveForgeEvery: driveEvery})
+	go func() {
+		done <- engine.Run(ctx, engine.Options{Env: eenv, Dir: te.dir, Idle: time.Minute, Version: "test", Methods: methods, State: opts})
+	}()
+	var c *client.Client
+	te.stop = func() {
+		if c != nil {
+			c.Close()
+		}
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			te.t.Error("Run did not return after its context was cancelled")
+		}
+		closeRuns()
+	}
+	c = dial(te.t, te.dir)
+	te.c = c
+}
+
+// stopEngine ends the running engine, waits for it to return and ends every
+// run process its supervisor holds; with no engine running it does nothing.
+func (te *tenv) stopEngine() {
+	if te.stop != nil {
+		stop := te.stop
+		te.stop = nil
+		stop()
+	}
+}
+
+// restart stops the test's engine and starts another on the same scratch
+// settings directory and store, as a machine whose engine stopped and was
+// started again.
+func (te *tenv) restart() {
+	te.t.Helper()
+	te.stopEngine()
+	te.startEngine()
 }
 
 // dial waits for the engine on dir to answer, as the other command packages'

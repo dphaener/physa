@@ -1,10 +1,11 @@
-// Package workapi is the engine's API for ideas, pursuits and evidence: twenty-two methods (ideas, pursuits, plans, evidence and runs), typed once, each change one command with its event.
+// Package workapi is the engine's API for ideas, pursuits and evidence: twenty-four methods (ideas, pursuits, plans, the loop, evidence and runs), typed once, each change one command with its event.
 package workapi
 
 import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/dphaener/physa/client"
@@ -14,19 +15,27 @@ import (
 	"github.com/dphaener/physa/internal/signal"
 	"github.com/dphaener/physa/internal/state"
 	stateevidence "github.com/dphaener/physa/internal/state/evidence"
+	staterun "github.com/dphaener/physa/internal/state/run"
 	"github.com/dphaener/physa/internal/state/work"
 	"github.com/dphaener/physa/internal/tokens"
+	"github.com/dphaener/physa/internal/workapi/driveapi"
 )
 
 type getter func(ctx context.Context, repo string) (*state.State, error)
 
 // PersonOnly reports whether method is one only a person may call: a pursuit is
-// started and stopped by people (people-pursue).
-func PersonOnly(method string) bool { return method == "pursuit.start" || method == "pursuit.stop" }
+// started and stopped by people (people-pursue), and only a person answers
+// for a change the loop holds for them.
+func PersonOnly(method string) bool {
+	return method == "pursuit.start" || method == "pursuit.stop" || method == "pursuit.again"
+}
 
 // Refusal is what a command says when method is called inside agent's
 // session.
 func Refusal(method, agent string) string {
+	if method == "pursuit.again" {
+		return "A person must answer for this change: physa is running inside a " + agent + " session."
+	}
 	verb := "start"
 	if method == "pursuit.stop" {
 		verb = "stop"
@@ -87,20 +96,21 @@ func pursuitDetailOut(d work.PursuitDetail) client.PursuitOut {
 }
 
 // Methods returns what the engine calls with its state opener to get the
-// twenty-two methods, runs among them. env is the environment git runs in. name names who adds an
+// twenty-four methods, runs among them. env is the environment git runs in. name names who adds an
 // idea when idea.add leaves the person out: the person running Physa on this
 // machine, named as the CLI names them; "" when no name can be had. It holds
-// no run supervisor, so run.start and run.stop reply an internal error:
-// Engine builds an engine that starts runs.
+// no run supervisor and registers no loop, so run.start, run.stop and
+// pursuit.drive reply an internal error: Engine builds an engine that starts
+// runs and drives pursuits.
 func Methods(env []string, name func(ctx context.Context, dir string) string) func(get func(ctx context.Context, repo string) (*state.State, error)) []api.Method {
 	return func(get func(ctx context.Context, repo string) (*state.State, error)) []api.Method {
 		return methods(get, env, name, nil)
 	}
 }
 
-// methods returns the twenty-two methods, runs among them, reading and changing the state get
+// methods returns the twenty-four methods, runs among them, reading and changing the state get
 // opens for the repo each call names, with git run in env and runs started
-// and stopped through sup.
+// and stopped through sup; nil sup also means no loop.
 func methods(get func(ctx context.Context, repo string) (*state.State, error), env []string, name func(context.Context, string) string, sup *runs.Supervisor) []api.Method {
 	g := getter(get)
 	const (
@@ -109,7 +119,15 @@ func methods(get func(ctx context.Context, repo string) (*state.State, error), e
 		pursuitJSON = `{"slug":"try-a-quiet-mode","idea":"try-a-quiet-mode","idea_text":"Try a quiet mode","person":"ann","appetite":200000,"spent":0,"state":"active","created_at":"2026-11-22T10:00:00Z","started_at":"2026-11-22T10:00:00Z"}`
 		slugNotes   = "An unknown slug replies bad_request naming it."
 	)
-	return append(append(append(planMethods(g, env), evidenceMethods(g)...), runMethods(g, name, sup)...), []api.Method{
+	loopBind := bind
+	if sup == nil {
+		loopBind = func(string) (staterun.StartIn, error) { return staterun.StartIn{}, noRuns() }
+	}
+	where := func(ctx context.Context, repo string) (work.Submitter, string, error) {
+		st, _, root, err := g.where(ctx, repo)
+		return st, root, err
+	}
+	return append(slices.Concat(planMethods(g, env), evidenceMethods(g), runMethods(g, name, sup), driveapi.Methods(where, name, loopBind, refused)), []api.Method{
 		api.Define("idea.add", "Adds an idea, owned by the person who adds it.",
 			[]string{"The slug is made from the text (up to five words) and numbered when taken; a slug that is given and taken replies bad_request.",
 				"Left out, the person is named as the CLI names them: their setting, else their forge login, else their git email; when none can be had it replies bad_request.",

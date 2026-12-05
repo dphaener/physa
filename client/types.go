@@ -38,6 +38,39 @@ type StopIn struct {
 	Person string `json:"person" desc:"The person who stops the pursuit."`
 }
 
+// DriveIn is pursuit.drive's input.
+type DriveIn struct {
+	Repo    string `json:"repo" desc:"The repo, as an absolute path to it or to a directory inside it."`
+	Pursuit string `json:"pursuit" desc:"The pursuit to drive: an active one with a plan."`
+	Person  string `json:"person,omitempty" desc:"Who turns the loop on, as \"<agent> session, on behalf of <person>\" in an agent's session. Left out, the engine names the person running Physa on its machine, as the CLI does."`
+}
+
+// AgainIn is pursuit.again's input.
+type AgainIn struct {
+	Repo    string `json:"repo" desc:"The repo, as an absolute path to it or to a directory inside it."`
+	Pursuit string `json:"pursuit" desc:"The driven pursuit."`
+	Change  string `json:"change" desc:"The planned change the loop holds for a person, to be run again."`
+	Person  string `json:"person,omitempty" desc:"The person who answers; never an agent. Left out, the engine names the person running Physa on its machine, as the CLI does."`
+}
+
+// DriveOut is a pursuit as the loop sees it: pursuit.drive's and
+// pursuit.again's output.
+type DriveOut struct {
+	Pursuit string           `json:"pursuit" desc:"The pursuit."`
+	Driven  bool             `json:"driven" desc:"True when the loop is on for the pursuit."`
+	By      string           `json:"by,omitempty" desc:"Who turned the loop on; left out when it is off."`
+	At      string           `json:"at,omitempty" desc:"When it was turned on, RFC 3339 in UTC; left out when it is off."`
+	Already bool             `json:"already" desc:"True when pursuit.drive found the loop already on and wrote nothing."`
+	Changes []DriveChangeOut `json:"changes" desc:"Each change of the current plan, in plan order."`
+}
+
+// DriveChangeOut is one change of a driven pursuit's plan.
+type DriveChangeOut struct {
+	Change string `json:"change" desc:"The change's name."`
+	State  string `json:"state" desc:"landed, running (it has an unended run), ready (the next look starts it if a slot is free and the harness binding loads) or held."`
+	Reason string `json:"reason,omitempty" desc:"Why it is held; left out unless it is."`
+}
+
 // SignalOut is a pursuit's signal, in its four parts.
 type SignalOut struct {
 	Claim    string `json:"claim" desc:"What should change, in the team's words."`
@@ -77,6 +110,8 @@ type PursuitOut struct {
 	Progress   *ProgressOut  `json:"progress,omitempty" desc:"Its progress as facts; set by pursuit.show."`
 	Evidence   []EvidenceOut `json:"evidence,omitempty" desc:"The facts observed for the pursuit, newest first, at most 50; set by pursuit.show."`
 	NeedsYou   []NeedOut     `json:"needs_you,omitempty" desc:"Its open Needs you items, newest first; set by pursuit.show."`
+	DrivenBy   string        `json:"driven_by,omitempty" desc:"Who turned the loop on for it; set by pursuit.show, left out when it is not driven."`
+	DrivenAt   string        `json:"driven_at,omitempty" desc:"When the loop was turned on, RFC 3339 in UTC; set by pursuit.show, left out when it is not driven."`
 }
 
 // PlanSetIn is plan.set's input.
@@ -185,7 +220,7 @@ type ProgressOut struct {
 
 // NeedOut is an open Needs you item.
 type NeedOut struct {
-	Kind string `json:"kind" desc:"appetite or breaker."`
+	Kind string `json:"kind" desc:"appetite, breaker or abandoned (a run's PR was closed without merging)."`
 	Text string `json:"text" desc:"What the person needs to know."`
 	At   string `json:"at" desc:"When it was raised, RFC 3339 in UTC."`
 }

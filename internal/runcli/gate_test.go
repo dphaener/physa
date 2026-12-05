@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,12 +26,53 @@ type status struct {
 }
 
 // fakeForge is the forge of a test's engine. It records every call made on
-// it, by method name, and every commit status set; it never reaches a real
-// forge.
+// it, by method name, and every commit status set; it answers PRState with
+// the state the test set for the URL; it never reaches a real forge.
 type fakeForge struct {
-	mu    sync.Mutex
-	calls []string
-	sent  []status
+	mu     sync.Mutex
+	calls  []string
+	sent   []status
+	states map[string]forge.PRState
+}
+
+// say sets the state PRState answers for the PR at url.
+func (f *fakeForge) say(url string, st forge.PRState) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.states == nil {
+		f.states = map[string]forge.PRState{}
+	}
+	f.states[url] = st
+}
+
+// PRState answers the state the test set for url; a URL with none set is
+// that one PR's error, so its PR stays unseen.
+func (f *fakeForge) PRState(_ context.Context, url string) (forge.PRState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "PRState")
+	if st, ok := f.states[url]; ok {
+		return st, nil
+	}
+	return "", errors.New("the fake forge has no answer for " + url)
+}
+
+// names returns every call the forge got so far, by method name, in order.
+func (f *fakeForge) names() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+// asked counts the forge's calls of the method name.
+func (f *fakeForge) asked(name string) int {
+	n := 0
+	for _, c := range f.names() {
+		if c == name {
+			n++
+		}
+	}
+	return n
 }
 
 func (f *fakeForge) call(name string) {

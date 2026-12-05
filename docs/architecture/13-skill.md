@@ -37,7 +37,7 @@ One skill, as the owner chose, not one per part of Physa. The guide's parts:
   - before changing code: the index, then the slice;
   - a change that seems to need two capabilities: split it, or ask;
   - committing: the `Capability:` trailer and what the hooks add;
-  - working a pursuit's planned change: `physa pursuit work`, and what only a person may do (pursue, stop);
+  - working a pursuit's planned change: `physa pursuit work`, and what only a person may do (pursue, stop, run a change again with `--again`);
   - adding an idea, and shaping it into a pitch;
   - running init, and answering its questions;
   - reviewing init's map (architecture 12);

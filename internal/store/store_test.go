@@ -182,8 +182,8 @@ func TestMigration21DropsTheStoredProposal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got := version(t, s); got != 24 {
-		t.Errorf("user_version = %d, want 24", got)
+	if got := version(t, s); got != 25 {
+		t.Errorf("user_version = %d, want 25", got)
 	}
 	var n int
 	err = s.db.QueryRow("SELECT count(*) FROM init_proposal").Scan(&n)
@@ -230,8 +230,8 @@ func TestMigration21DropsTheStoredProposal(t *testing.T) {
 
 func TestFreshStoreMigratesToLatest(t *testing.T) {
 	s, _ := open(t)
-	if got := version(t, s); got != 24 {
-		t.Errorf("user_version = %d, want 24", got)
+	if got := version(t, s); got != 25 {
+		t.Errorf("user_version = %d, want 25", got)
 	}
 	var n int
 	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'slice_records'").Scan(&n); err != nil || n != 1 {
@@ -398,7 +398,8 @@ func TestEngineTables(t *testing.T) {
 		"ideas":   {"id", "slug", "text", "person", "created_at", "updated_at"},
 		"pitches": {"id", "idea_id", "problem", "appetite_tokens", "solution", "scope", "signal", "rabbit_holes", "no_gos", "person", "created_at", "updated_at"},
 		"pursuits": {"id", "slug", "idea_id", "pitch_id", "person", "spent_tokens", "state", "stop_reason", "created_at", "started_at", "ended_at",
-			"appetite_tokens", "signal_claim", "signal_for", "signal_against", "signal_window", "signal_resolver"},
+			"appetite_tokens", "signal_claim", "signal_for", "signal_against", "signal_window", "signal_resolver",
+			"driven_by", "driven_at", "drive_forge_failures", "drive_forge_next_at"},
 		"plans":          {"id", "pursuit_id", "created_at"},
 		"plan_revisions": {"id", "plan_id", "n", "changes", "reason", "person", "created_at"},
 		"events":         {"id", "at", "kind", "subject", "subject_id", "person", "data"},
@@ -450,8 +451,8 @@ func TestEngineTableChecks(t *testing.T) {
 
 func TestPlanTables(t *testing.T) {
 	s, _ := open(t)
-	if got := version(t, s); got != 24 {
-		t.Fatalf("user_version = %d, want 24", got)
+	if got := version(t, s); got != 25 {
+		t.Fatalf("user_version = %d, want 25", got)
 	}
 	for _, table := range []string{"changes", "session_changes", "spends", "needs_you"} {
 		var n int
@@ -631,8 +632,8 @@ func TestFreshStoreHasTheRunVerdictColumns(t *testing.T) {
 }
 
 // TestMigration24AddsTheRunVerdictColumns checks that a store at version 23
-// holding a run migrates to 24 keeping the run, with the four verdict columns
-// NULL until a verdict is decided.
+// holding a run migrates on (now to 25) keeping the run, with the four verdict
+// columns NULL until a verdict is decided.
 func TestMigration24AddsTheRunVerdictColumns(t *testing.T) {
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite", filepath.Join(dir, "physa.db"))
@@ -671,8 +672,8 @@ func TestMigration24AddsTheRunVerdictColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got := version(t, s); got != 24 {
-		t.Errorf("user_version = %d, want 24", got)
+	if got := version(t, s); got != 25 {
+		t.Errorf("user_version = %d, want 25", got)
 	}
 	cols := runColumns(t, s)
 	for _, c := range runVerdictColumns {
@@ -690,4 +691,127 @@ func TestMigration24AddsTheRunVerdictColumns(t *testing.T) {
 		t.Errorf("run 7 = %q %v %v %v %v; want the run kept and all four columns NULL", commit, verdict, vcommit, reasons, vat)
 	}
 	t.Logf("run 7 kept, verdict columns NULL")
+}
+
+// TestMigration25AddsTheLoopsState checks that a store at version 24 holding a
+// pursuit, a change, a run and two Needs you items migrates to 25 keeping the
+// items, with the loop's columns empty and the widened kind check in force.
+func TestMigration25AddsTheLoopsState(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "physa.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms {
+		if m.n > 24 {
+			break
+		}
+		body, err := migrationFiles.ReadFile("migrations/" + m.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(body)); err != nil {
+			t.Fatalf("%s: %v", m.name, err)
+		}
+	}
+	const at = "2026-12-02T09:00:00Z"
+	const done = "2026-12-02T10:00:00Z"
+	for _, q := range []string{
+		`INSERT INTO ideas (id, slug, text, person, created_at, updated_at) VALUES (1, 'i', 't', 'p', '` + at + `', '` + at + `')`,
+		`INSERT INTO pursuits (id, slug, idea_id, person, created_at) VALUES (1, 'pu', 1, 'p', '` + at + `')`,
+		`INSERT INTO changes (id, pursuit_id, name, capability, created_at, updated_at) VALUES (1, 1, 'c', 'cap', '` + at + `', '` + at + `')`,
+		`INSERT INTO runs (id, pursuit_id, change_id, plan_revision, level, state, started_at) VALUES (1, 1, 1, 1, 0, 'running', '` + at + `')`,
+		`INSERT INTO needs_you (id, person, kind, pursuit_id, text, created_at, done_at) VALUES (3, 'p', 'appetite', 1, 'half spent', '` + at + `', NULL)`,
+		`INSERT INTO needs_you (id, person, kind, pursuit_id, text, created_at, done_at) VALUES (9, 'q', 'breaker', 1, 'stopped', '` + at + `', '` + done + `')`,
+		"PRAGMA user_version = 24",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	db.Close()
+
+	s, err := Open(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := version(t, s); got != 25 {
+		t.Errorf("user_version = %d, want 25", got)
+	}
+	type item struct {
+		id                     int
+		person, kind, text, at string
+		done                   sql.NullString
+	}
+	var got []item
+	rows, err := s.db.Query("SELECT id, person, kind, text, created_at, done_at FROM needs_you ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var it item
+		if err := rows.Scan(&it.id, &it.person, &it.kind, &it.text, &it.at, &it.done); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, it)
+	}
+	rows.Close()
+	want := []item{
+		{3, "p", "appetite", "half spent", at, sql.NullString{}},
+		{9, "q", "breaker", "stopped", at, sql.NullString{String: done, Valid: true}},
+	}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("needs_you = %+v, want %+v", got, want)
+	}
+
+	var by, drivenAt, next, prState, seen, againAt sql.NullString
+	var failures int
+	var againRun sql.NullInt64
+	if err := s.db.QueryRow("SELECT driven_by, driven_at, drive_forge_failures, drive_forge_next_at FROM pursuits WHERE id = 1").
+		Scan(&by, &drivenAt, &failures, &next); err != nil {
+		t.Fatal(err)
+	}
+	if by.Valid || drivenAt.Valid || failures != 0 || next.Valid {
+		t.Errorf("pursuit = %v %v %d %v; want NULL, NULL, 0, NULL", by, drivenAt, failures, next)
+	}
+	if err := s.db.QueryRow("SELECT pr_state, pr_seen_at FROM runs WHERE id = 1").Scan(&prState, &seen); err != nil {
+		t.Fatal(err)
+	}
+	if prState.Valid || seen.Valid {
+		t.Errorf("run = %v %v; want NULL, NULL", prState, seen)
+	}
+	if err := s.db.QueryRow("SELECT again_at, again_run FROM changes WHERE id = 1").Scan(&againAt, &againRun); err != nil {
+		t.Fatal(err)
+	}
+	if againAt.Valid || againRun.Valid {
+		t.Errorf("change = %v %v; want NULL, NULL", againAt, againRun)
+	}
+	var n int
+	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'needs_you_person'").Scan(&n); err != nil || n != 1 {
+		t.Errorf("needs_you_person indexes = %d, %v; want 1", n, err)
+	}
+
+	if _, err := s.db.Exec(`INSERT INTO needs_you (person, kind, pursuit_id, text, created_at, change_id, run_id, done_by) VALUES ('p', 'abandoned', 1, 'PR closed', ?, 1, 1, NULL)`, at); err != nil {
+		t.Errorf("an abandoned item was refused: %v", err)
+	}
+	for name, q := range map[string]string{
+		"refuses a bogus kind":         `INSERT INTO needs_you (person, kind, text, created_at) VALUES ('p', 'bogus', 't', '` + at + `')`,
+		"refuses a NULL person":        `INSERT INTO needs_you (person, kind, text, created_at) VALUES (NULL, 'appetite', 't', '` + at + `')`,
+		"refuses a NULL text":          `INSERT INTO needs_you (person, kind, text, created_at) VALUES ('p', 'appetite', NULL, '` + at + `')`,
+		"refuses a bogus pr_state":     `UPDATE runs SET pr_state = 'bogus' WHERE id = 1`,
+		"refuses an unknown change_id": `INSERT INTO needs_you (person, kind, text, created_at, change_id) VALUES ('p', 'abandoned', 't', '` + at + `', 99)`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := s.db.Exec(q); err == nil {
+				t.Errorf("%s was accepted, want refused", name)
+			} else {
+				t.Logf("refused: %v", err)
+			}
+		})
+	}
 }

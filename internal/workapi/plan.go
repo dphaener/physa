@@ -11,6 +11,7 @@ import (
 	"github.com/dphaener/physa/internal/plan"
 	"github.com/dphaener/physa/internal/progress"
 	"github.com/dphaener/physa/internal/repos"
+	"github.com/dphaener/physa/internal/state/drive"
 	stateplan "github.com/dphaener/physa/internal/state/plan"
 	"github.com/dphaener/physa/internal/state/work"
 	"github.com/dphaener/physa/internal/vcs/git"
@@ -80,7 +81,8 @@ func orEmpty(s []string) []string {
 // showPursuit reads a pursuit and its progress. It first looks at the default branch
 // for the pursuit's Change: trailers and records what landed (and the pursuit done
 // when every planned change has); a version-control error is logged and the
-// progress shown is what the store holds. Git runs in env.
+// progress shown is what the store holds. Who drives the pursuit, if anyone, is
+// read with it. Git runs in env.
 func showPursuit(ctx context.Context, st work.Submitter, env []string, repo, slug string) (client.PursuitOut, error) {
 	d, err := work.Pursuit(ctx, st, slug)
 	if err != nil {
@@ -103,7 +105,12 @@ func showPursuit(ctx context.Context, st work.Submitter, env []string, repo, slu
 	if err != nil {
 		return client.PursuitOut{}, err
 	}
+	loop, err := drive.Read(ctx, st, slug)
+	if err != nil {
+		return client.PursuitOut{}, err
+	}
 	o := pursuitDetailOut(d)
+	o.DrivenBy, o.DrivenAt = loop.By, stamp(loop.At)
 	o.Progress, o.NeedsYou = progressOut(f)
 	o.Evidence = pursuitEvidence(ctx, st, slug)
 	return o, nil

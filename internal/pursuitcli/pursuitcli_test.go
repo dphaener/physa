@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/dphaener/physa/client"
+	"github.com/dphaener/physa/internal/api"
 	"github.com/dphaener/physa/internal/command"
 	"github.com/dphaener/physa/internal/engine"
 	"github.com/dphaener/physa/internal/enginestart"
@@ -24,6 +25,7 @@ import (
 	"github.com/dphaener/physa/internal/ideacli"
 	"github.com/dphaener/physa/internal/picker"
 	"github.com/dphaener/physa/internal/proc"
+	"github.com/dphaener/physa/internal/state"
 	"github.com/dphaener/physa/internal/workapi"
 )
 
@@ -42,6 +44,19 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// methodsWith is the engine's methods, with pursuit.drive and pursuit.again
+// swapped for extra's when extra is not nil.
+func methodsWith(extra []api.Method) func(func(context.Context, string) (*state.State, error)) []api.Method {
+	base := workapi.Methods(os.Environ(), func(context.Context, string) string { return "" })
+	return func(get func(context.Context, string) (*state.State, error)) []api.Method {
+		ms := base(get)
+		if extra == nil {
+			return ms
+		}
+		return append(slices.DeleteFunc(ms, func(m api.Method) bool { return m.Name == "pursuit.drive" || m.Name == "pursuit.again" }), extra...)
+	}
+}
+
 type tenv struct {
 	t   *testing.T
 	e   *ideacli.Env
@@ -54,6 +69,13 @@ type tenv struct {
 // interactive and nothing may spawn an engine. It sets TMPDIR, which the
 // editor's temporary files are made in, so its tests are serial.
 func newTest(t *testing.T) *tenv {
+	t.Helper()
+	return newTestWith(t, nil)
+}
+
+// newTestWith is newTest with the engine's pursuit.drive and pursuit.again
+// replaced by extra's methods; nil keeps the engine's own.
+func newTestWith(t *testing.T, extra []api.Method) *tenv {
 	t.Helper()
 	tmp, err := os.MkdirTemp("", "px")
 	if err != nil {
@@ -72,7 +94,7 @@ func newTest(t *testing.T) *tenv {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- engine.Run(ctx, engine.Options{Env: os.Environ(), Dir: dir, Idle: time.Minute, Version: "test", Methods: workapi.Methods(os.Environ(), func(context.Context, string) string { return "" })})
+		done <- engine.Run(ctx, engine.Options{Env: os.Environ(), Dir: dir, Idle: time.Minute, Version: "test", Methods: methodsWith(extra)})
 	}()
 	t.Cleanup(func() {
 		cancel()

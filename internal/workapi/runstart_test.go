@@ -8,18 +8,21 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/dphaener/physa/client"
 	"github.com/dphaener/physa/client/run"
 	"github.com/dphaener/physa/internal/api"
 	"github.com/dphaener/physa/internal/engine"
 	"github.com/dphaener/physa/internal/mapfolder"
 	"github.com/dphaener/physa/internal/repos"
 	"github.com/dphaener/physa/internal/state"
+	"github.com/dphaener/physa/internal/state/drive"
 	staterun "github.com/dphaener/physa/internal/state/run"
 	"github.com/dphaener/physa/internal/store"
 )
@@ -164,7 +167,7 @@ func waitGone(t *testing.T, pid int) {
 	}
 }
 
-func TestEngineAddsTheRunKindsToTheBase(t *testing.T) {
+func TestEngineAddsTheRunAndLoopKindsToTheBase(t *testing.T) {
 	t.Parallel()
 	base := state.Options{Timers: []state.TimerKind{{Name: "base.timer"}}, Intents: []state.IntentKind{{Name: "base.intent"}}}
 	_, opts, closeRuns := Engine(EngineIn{Env: os.Environ(), Name: func(context.Context, string) string { return "" }, State: base})
@@ -176,10 +179,10 @@ func TestEngineAddsTheRunKindsToTheBase(t *testing.T) {
 	for _, k := range opts.Intents {
 		intents = append(intents, k.Name)
 	}
-	if got := strings.Join(timers, " "); got != "base.timer "+staterun.WatchKind {
+	if got := strings.Join(timers, " "); got != "base.timer "+staterun.WatchKind+" "+drive.TickKind {
 		t.Errorf("timers = %s", got)
 	}
-	if got := strings.Join(intents, " "); got != "base.intent "+staterun.StartKind {
+	if got := strings.Join(intents, " "); got != "base.intent "+staterun.StartKind+" "+drive.LookKind {
 		t.Errorf("intents = %s", got)
 	}
 	if len(base.Timers) != 1 || len(base.Intents) != 1 {
@@ -267,6 +270,196 @@ func TestRunStartWithoutSupervisor(t *testing.T) {
 		var ae *api.Error
 		if err := e.call(method, params, nil); !errors.As(err, &ae) || ae.Code != api.CodeInternal || !strings.Contains(ae.Message, "no run supervisor") {
 			t.Errorf("%s: err = %v, want internal saying there is no run supervisor", method, err)
+		}
+	}
+}
+
+// driveToml is a harness binding whose start command ends at once and whose
+// result command gives no result, so a run the loop starts ends by itself, in
+// error and without a PR, and no process outlives the test.
+const driveToml = "[run]\nstart = \"exit 0\"\nresult = \"exit 1\"\n"
+
+// row reads one row of the repo's store into dest, through a read-only handle
+// on its file, which the running engine allows (WAL).
+func (e *env) row(query string, dest ...any) {
+	e.t.Helper()
+	dir, err := repos.StoreDir(e.repo, e.env)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	db, err := store.OpenReadOnly(context.Background(), filepath.Join(dir, "physa.db"))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.QueryRow(query).Scan(dest...); err != nil {
+		e.t.Fatalf("%s: %v", query, err)
+	}
+}
+
+// wantNotDriven checks the store holds no driven pursuit, no tick of the loop
+// and no pursuit.driven event: a refused pursuit.drive wrote nothing.
+func (e *env) wantNotDriven() {
+	e.t.Helper()
+	var driven, ticks, events int
+	e.row(`SELECT (SELECT count(*) FROM pursuits WHERE driven_at IS NOT NULL OR driven_by IS NOT NULL),
+		(SELECT count(*) FROM timers WHERE kind = '`+drive.TickKind+`'),
+		(SELECT count(*) FROM events WHERE kind = 'pursuit.driven')`, &driven, &ticks, &events)
+	if driven != 0 || ticks != 0 || events != 0 {
+		e.t.Errorf("driven pursuits %d, ticks %d, pursuit.driven events %d; want none of each", driven, ticks, events)
+	}
+}
+
+func TestPursuitDriveRepliesDrivenThenAlready(t *testing.T) {
+	e := startEnvWith(t, func(context.Context, string) string { return "cy" }, driveToml)
+	var out client.DriveOut
+	e.must("pursuit.drive", map[string]any{"pursuit": "try-a-quiet-mode", "person": "Claude Code session, on behalf of bo"}, &out)
+	want := []client.DriveChangeOut{{Change: "first-step", State: "ready"}, {Change: "second-step", State: "held", Reason: "after first-step has not landed"}}
+	if out.Pursuit != "try-a-quiet-mode" || !out.Driven || out.By != "Claude Code session, on behalf of bo" || !strings.HasSuffix(out.At, "Z") || out.Already ||
+		!slices.Equal(out.Changes, want) {
+		t.Fatalf("pursuit.drive = %+v", out)
+	}
+	var by, at string
+	var ticks int
+	e.row(`SELECT driven_by, driven_at, (SELECT count(*) FROM timers WHERE kind = '`+drive.TickKind+`' AND key = 'try-a-quiet-mode')
+		FROM pursuits WHERE slug = 'try-a-quiet-mode'`, &by, &at, &ticks)
+	if by != out.By || at != out.At || ticks != 1 {
+		t.Errorf("stored driven_by %q, driven_at %q, ticks %d; want %q, %q, 1", by, at, ticks, out.By, out.At)
+	}
+	var again client.DriveOut
+	e.must("pursuit.drive", map[string]any{"pursuit": "try-a-quiet-mode"}, &again)
+	if !again.Already || !again.Driven || again.By != out.By || again.At != out.At || len(again.Changes) != 2 {
+		t.Fatalf("pursuit.drive again = %+v, want already, still by %q", again, out.By)
+	}
+	var events int
+	e.row(`SELECT count(*) FROM events WHERE kind = 'pursuit.driven'`, &events)
+	if events != 1 {
+		t.Errorf("pursuit.driven events = %d, want 1: driving twice writes once", events)
+	}
+}
+
+func TestPursuitDriveShowCarriesWhoDrives(t *testing.T) {
+	e := startEnvWith(t, func(context.Context, string) string { return "cy" }, driveToml)
+	var p client.PursuitOut
+	e.must("pursuit.show", map[string]any{"slug": "try-a-quiet-mode"}, &p)
+	if p.DrivenBy != "" || p.DrivenAt != "" {
+		t.Fatalf("before pursuit.drive: driven by %q at %q", p.DrivenBy, p.DrivenAt)
+	}
+	var out client.DriveOut
+	e.must("pursuit.drive", map[string]any{"pursuit": "try-a-quiet-mode"}, &out)
+	if out.By != "cy" {
+		t.Fatalf("pursuit.drive with the person left out = %+v, want by cy, as the engine names them", out)
+	}
+	e.must("pursuit.show", map[string]any{"slug": "try-a-quiet-mode"}, &p)
+	if p.DrivenBy != "cy" || p.DrivenAt != out.At {
+		t.Errorf("pursuit.show: driven by %q at %q, want cy at %q", p.DrivenBy, p.DrivenAt, out.At)
+	}
+}
+
+func TestPursuitDriveNoBinding(t *testing.T) {
+	e := startEnvWith(t, func(context.Context, string) string { return "cy" }, "")
+	in := map[string]any{"pursuit": "try-a-quiet-mode", "person": "ann"}
+	e.badRequest("pursuit.drive", in, "no harness binding", ".physa/harness.toml")
+	put(t, e.repo, ".physa/harness.toml", "[run]\nstart = 1\nresult = \"r\"\n")
+	e.badRequest("pursuit.drive", in, ".physa/harness.toml", "has problems")
+	e.wantNotDriven()
+}
+
+func TestPursuitDriveNoPlan(t *testing.T) {
+	e := startEnvWith(t, func(context.Context, string) string { return "cy" }, driveToml)
+	e.must("idea.add", map[string]any{"text": "A second idea", "slug": "second", "person": "ann"}, nil)
+	e.must("pursuit.start", map[string]any{"slug": "second", "signal": goodSignal, "person": "ann"}, nil)
+	e.badRequest("pursuit.drive", map[string]any{"pursuit": "second", "person": "ann"}, `"second"`, "has no plan", "physa pursuit plan set")
+	e.wantNotDriven()
+}
+
+func TestPursuitDriveStoppedUnknownOrNobodyNamed(t *testing.T) {
+	e := startEnvWith(t, func(context.Context, string) string { return "" }, driveToml)
+	e.badRequest("pursuit.drive", map[string]any{"pursuit": "try-a-quiet-mode"}, "person is missing", "turn the loop on")
+	e.badRequest("pursuit.drive", map[string]any{"pursuit": "nope", "person": "ann"}, `"nope"`)
+	e.must("pursuit.stop", map[string]any{"slug": "try-a-quiet-mode", "person": "ann"}, nil)
+	e.badRequest("pursuit.drive", map[string]any{"pursuit": "try-a-quiet-mode", "person": "ann"}, `"try-a-quiet-mode" is stopped`, "only an active pursuit is driven")
+	e.wantNotDriven()
+}
+
+func TestPursuitAgainOnlyForAChangeWaiting(t *testing.T) {
+	e := startEnvWith(t, func(context.Context, string) string { return "cy" }, driveToml)
+	again := func(change string) map[string]any {
+		return map[string]any{"pursuit": "try-a-quiet-mode", "change": change, "person": "ann"}
+	}
+	e.badRequest("pursuit.again", again("first-step"), "is not driven", "physa pursuit drive")
+	e.must("pursuit.drive", map[string]any{"pursuit": "try-a-quiet-mode"}, nil)
+	e.badRequest("pursuit.again", again("second-step"), `"try-a-quiet-mode/second-step" is not waiting on a person`)
+	e.badRequest("pursuit.again", again("nope"), `"nope"`)
+	// The loop's first look starts first-step; its start command ends at once
+	// with no result, so the run ends in error without a PR and the change
+	// waits on a person.
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var ended int
+		e.row(`SELECT count(*) FROM runs WHERE ended_at IS NOT NULL`, &ended)
+		if ended == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the loop's run of first-step did not end within 20s")
+		}
+	}
+	var out client.DriveOut
+	e.must("pursuit.again", again("first-step"), &out)
+	if len(out.Changes) != 2 || out.Changes[0].Change != "first-step" || out.Changes[0].State == "held" {
+		t.Fatalf("pursuit.again = %+v, want first-step no longer held", out)
+	}
+	var againRun int64
+	e.row(`SELECT coalesce(again_run, 0) FROM changes WHERE name = 'first-step'`, &againRun)
+	if againRun == 0 {
+		t.Errorf("first-step's again_run = %d, want its run's number", againRun)
+	}
+	e.badRequest("pursuit.again", again("first-step"), "is not waiting on a person")
+}
+
+// TestPursuitDriveWithoutSupervisor runs an engine built from Methods, which
+// holds no supervisor and registers no loop: pursuit.drive replies internal,
+// as run.start does, and writes nothing.
+func TestPursuitDriveWithoutSupervisor(t *testing.T) {
+	e := startEnv(t, &fakeForge{}, func(genv []string, base state.Options) (engineMethods, state.Options, func()) {
+		return Methods(genv, func(context.Context, string) string { return "ann" }), base, func() {}
+	})
+	var ae *api.Error
+	if err := e.call("pursuit.drive", map[string]any{"pursuit": "try-a-quiet-mode", "person": "ann"}, nil); !errors.As(err, &ae) ||
+		ae.Code != api.CodeInternal || !strings.Contains(ae.Message, "no run supervisor") {
+		t.Errorf("pursuit.drive: err = %v, want internal saying there is no run supervisor", err)
+	}
+}
+
+// TestPursuitDriveAndAgainSchemasDescribeTheirFields describes both methods
+// and finds a description on every field of their input and output.
+func TestPursuitDriveAndAgainSchemasDescribeTheirFields(t *testing.T) {
+	e := newEnv(t)
+	for _, m := range []string{"pursuit.drive", "pursuit.again"} {
+		var d api.Description
+		if err := e.c.Call(context.Background(), "api.describe", api.DescribeInput{Name: m}, &d); err != nil {
+			t.Fatalf("describe %s: %v", m, err)
+		}
+		if d.Name != m || len(d.Notes) == 0 || !strings.Contains(strings.Join(d.Notes, " "), "nothing is merged") {
+			t.Errorf("describe %s = %+v, want notes saying nothing is merged", m, d)
+		}
+		for name, p := range d.Input.Properties {
+			if p.Description == "" {
+				t.Errorf("%s: input field %s has no description", m, name)
+			}
+		}
+		for name, p := range d.Output.Properties {
+			if p.Description == "" {
+				t.Errorf("%s: output field %s has no description", m, name)
+			}
+		}
+		for _, f := range []string{"repo", "pursuit", "person"} {
+			if d.Input.Properties[f] == nil {
+				t.Errorf("%s: input schema has no %s", m, f)
+			}
+		}
+		if d.Output.Properties["changes"] == nil || d.Output.Properties["changes"].Items.Properties["state"] == nil {
+			t.Errorf("%s: output schema has no changes with a state", m)
 		}
 	}
 }

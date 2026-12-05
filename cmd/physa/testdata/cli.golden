@@ -328,15 +328,17 @@ usage: physa pursuit [list] [--json]
        physa pursuit plan set [<pursuit>] [--reason <text>] [--from <file>|-] [--json]
        physa pursuit plan show [<pursuit>] [--history] [--json]
        physa pursuit work <pursuit>/<change> [--json]
+       physa pursuit drive [<pursuit>] [--again <change>] [--json]
 
 List, show and stop pursuits, set and show a pursuit's plan, and say which change a session works on. Only a person stops a pursuit: inside an agent's session it is refused. A slug left out is chosen from a list on a terminal.
 
 Commands:
-  list  List the pursuits, newest first, with their appetite and what is spent.
-  show  Show a pursuit: its facts, its signal, its progress as facts and what needs its person.
-  stop  Stop an active pursuit, asking first on a terminal unless --yes.
-  plan  Set and show a pursuit's plan: the changes it will land, each in one capability, with what to do and how to tell it is done.
-  work  Record that this agent session works on a planned change, so its commits carry a Change: trailer. --current prints <pursuit>/<change> for the session, or nothing; it reads the store and never fails.
+  list   List the pursuits, newest first, with their appetite and what is spent.
+  show   Show a pursuit: its facts, its signal, its progress as facts and what needs its person.
+  stop   Stop an active pursuit, asking first on a terminal unless --yes.
+  plan   Set and show a pursuit's plan: the changes it will land, each in one capability, with what to do and how to tell it is done.
+  work   Record that this agent session works on a planned change, so its commits carry a Change: trailer. --current prints <pursuit>/<change> for the session, or nothing; it reads the store and never fails.
+  drive  Turn the loop on for an active pursuit with a plan: the engine starts a run for each change the plan allows, and people keep the merge. --again <change> is a person's answer for a held change, refused inside an agent's session. A pursuit left out is chosen from a list on a terminal.
 --- stderr
 
 $ physa pursuit list --help
@@ -399,6 +401,14 @@ usage: physa pursuit work <pursuit>/<change> [--json]
        physa pursuit work --current
 
 Record that this agent session works on a planned change, so its commits carry a Change: trailer. --current prints <pursuit>/<change> for the session, or nothing; it reads the store and never fails.
+--- stderr
+
+$ physa pursuit drive --help
+exit 0
+--- stdout
+usage: physa pursuit drive [<pursuit>] [--again <change>] [--json]
+
+Turn the loop on for an active pursuit with a plan: the engine starts a run for each change the plan allows, and people keep the merge. --again <change> is a person's answer for a held change, refused inside an agent's session. A pursuit left out is chosen from a list on a terminal.
 --- stderr
 
 $ physa evidence --help
@@ -965,6 +975,14 @@ exit 2
 usage: physa pursuit list [--json]
 
 List the pursuits, newest first, with their appetite and what is spent.
+
+$ physa pursuit drive --bogus
+exit 2
+--- stdout
+--- stderr
+usage: physa pursuit drive [<pursuit>] [--again <change>] [--json]
+
+Turn the loop on for an active pursuit with a plan: the engine starts a run for each change the plan allows, and people keep the merge. --again <change> is a person's answer for a held change, refused inside an agent's session. A pursuit left out is chosen from a list on a terminal.
 
 $ physa map records --bogus --help
 exit 0

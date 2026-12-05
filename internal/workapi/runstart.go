@@ -11,7 +11,10 @@ import (
 	"github.com/dphaener/physa/internal/api"
 	"github.com/dphaener/physa/internal/binding"
 	"github.com/dphaener/physa/internal/engine/runs"
+	"github.com/dphaener/physa/internal/engine/slots"
+	"github.com/dphaener/physa/internal/forge"
 	"github.com/dphaener/physa/internal/state"
+	"github.com/dphaener/physa/internal/state/drive"
 	staterun "github.com/dphaener/physa/internal/state/run"
 )
 
@@ -30,20 +33,32 @@ type EngineIn struct {
 	// Grace, ResultTimeout and StopTimeout are the supervisor's durations; 0
 	// means its defaults.
 	Grace, ResultTimeout, StopTimeout time.Duration
+	// Dir is the engine's settings directory, the one it serves: the loop
+	// reads the machine's slots from its slots file at each look.
+	Dir string
+	// Forge gives the forge the loop reads PR states from, for a repo root:
+	// GitHub in production; nil means no forge.
+	Forge func(root string) forge.Forge
+	// DriveEvery and DriveForgeEvery are the loop's tick and forge cadences;
+	// 0 means its defaults.
+	DriveEvery, DriveForgeEvery time.Duration
 }
 
 // Engine builds the engine's methods, its state options and the close of its
 // run supervisor, all sharing one supervisor. build is what the engine calls
 // with its state opener, which the supervisor then reaches each repo's state
-// through; opts is in.State with the supervisor's timer and intent kinds
-// added; closeRuns ends every run process the supervisor holds and is called
-// once the engine has returned.
+// through; opts is in.State with the supervisor's and the loop's timer and
+// intent kinds added, the loop counting the supervisor's live runs and binding
+// as run.start does; closeRuns ends every run process the supervisor holds and
+// is called once the engine has returned.
 func Engine(in EngineIn) (build func(get func(ctx context.Context, repo string) (*state.State, error)) []api.Method, opts state.Options, closeRuns func()) {
 	sup := runs.New(runs.Options{Env: in.Env, Grace: in.Grace, ResultTimeout: in.ResultTimeout, StopTimeout: in.StopTimeout})
 	timers, intents := sup.Kinds()
+	loopTimers, loopIntents := drive.Kinds(drive.Options{Env: in.Env, NewForge: in.Forge, Bind: bind, Live: sup.Live,
+		Slots: func() int { return slots.Count(in.Dir) }, Every: in.DriveEvery, ForgeEvery: in.DriveForgeEvery})
 	opts = in.State
-	opts.Timers = slices.Concat(in.State.Timers, timers)
-	opts.Intents = slices.Concat(in.State.Intents, intents)
+	opts.Timers = slices.Concat(in.State.Timers, timers, loopTimers)
+	opts.Intents = slices.Concat(in.State.Intents, intents, loopIntents)
 	build = func(get func(ctx context.Context, repo string) (*state.State, error)) []api.Method {
 		sup.UseState(get)
 		return methods(get, in.Env, in.Name, sup)
@@ -51,8 +66,8 @@ func Engine(in EngineIn) (build func(get func(ctx context.Context, repo string) 
 	return build, opts, sup.Close
 }
 
-// noRuns is what run.start and run.stop reply in an engine built from Methods
-// and StateOptions, which hold no supervisor.
+// noRuns is what run.start, run.stop and pursuit.drive reply in an engine
+// built from Methods and StateOptions, which hold no supervisor and no loop.
 func noRuns() error {
 	return &api.Error{Code: api.CodeInternal, Message: "this engine has no run supervisor: it cannot start or stop a run"}
 }
@@ -81,6 +96,23 @@ func (g getter) where(ctx context.Context, repo string) (st *state.State, store,
 	return st, store, filepath.Dir(filepath.Dir(store)), nil
 }
 
+// bind loads the harness binding of the repo at root, for run.start and the
+// loop alike: its level and command lines, with the pursuit and change left
+// empty. A repo with no binding, or one with problems, is bad_request saying
+// why no run can start there.
+func bind(root string) (staterun.StartIn, error) {
+	b, err := binding.Load(filepath.Join(root, binding.Path))
+	if errors.As(err, new(*binding.Error)) {
+		return staterun.StartIn{}, &api.Error{Code: api.CodeBadRequest, Message: "the harness binding " + binding.Path + " has problems: " + err.Error()}
+	} else if err != nil {
+		return staterun.StartIn{}, err
+	}
+	if b.Level() == 0 {
+		return staterun.StartIn{}, &api.Error{Code: api.CodeBadRequest, Message: "the repo has no harness binding: " + binding.Path + " needs a start and a result command to start a run"}
+	}
+	return staterun.StartIn{Level: b.Level(), StartCmd: b.Run.Start, ResultCmd: b.Run.Result, StopCmd: b.Run.Stop}, nil
+}
+
 // startStopMethods are run.start and run.stop, which start a run's process
 // and stop it through the supervisor sup; nil sup makes both reply an error.
 func startStopMethods(g getter, name func(context.Context, string) string, sup *runs.Supervisor) []api.Method {
@@ -102,17 +134,12 @@ func startStopMethods(g getter, name func(context.Context, string) string, sup *
 				if err != nil {
 					return run.Out{}, err
 				}
-				b, err := binding.Load(filepath.Join(root, binding.Path))
-				if errors.As(err, new(*binding.Error)) {
-					return run.Out{}, &api.Error{Code: api.CodeBadRequest, Message: "the harness binding " + binding.Path + " has problems: " + err.Error()}
-				} else if err != nil {
+				start, err := bind(root)
+				if err != nil {
 					return run.Out{}, err
 				}
-				if b.Level() == 0 {
-					return run.Out{}, &api.Error{Code: api.CodeBadRequest, Message: "the repo has no harness binding: " + binding.Path + " needs a start and a result command to start a run"}
-				}
-				r, err := staterun.Start(ctx, st, staterun.StartIn{Pursuit: in.Pursuit, Change: in.Change, Level: b.Level(),
-					StartCmd: b.Run.Start, ResultCmd: b.Run.Result, StopCmd: b.Run.Stop})
+				start.Pursuit, start.Change = in.Pursuit, in.Change
+				r, err := staterun.Start(ctx, st, start)
 				return runOut(r), refused(err)
 			}),
 		api.Define("run.stop", "Stops a run: the engine ends its process and the run ends in the state stopped, saying who stopped it.",

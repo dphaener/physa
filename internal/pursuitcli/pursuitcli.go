@@ -65,6 +65,7 @@ func commandsFor(env *ideacli.Env) []*cobra.Command {
 			"physa pursuit plan set [<pursuit>] [--reason <text>] [--from <file>|-] [--json]",
 			"physa pursuit plan show [<pursuit>] [--history] [--json]",
 			"physa pursuit work <pursuit>/<change> [--json]",
+			"physa pursuit drive [<pursuit>] [--again <change>] [--json]",
 		},
 		func(_ context.Context, args []string, stdout, stderr io.Writer) int {
 			return p.list(args, groupJSON, stdout, stderr)
@@ -90,7 +91,7 @@ func commandsFor(env *ideacli.Env) []*cobra.Command {
 				ideacli.JSON(fs, &stopJSON)
 			}),
 		p.planGroup(),
-		workCommand(p)), func(fs *pflag.FlagSet) { ideacli.JSON(fs, &groupJSON) })
+		workCommand(p), driveCommand(p)), func(fs *pflag.FlagSet) { ideacli.JSON(fs, &groupJSON) })
 	return []*cobra.Command{pursue, group}
 }
 
@@ -197,6 +198,9 @@ func showPursuit(v *ideacli.View, o client.PursuitOut) {
 	}
 	if o.EndedAt != "" {
 		pairs = append(pairs, [2]string{"ended", ideacli.When(o.EndedAt)})
+	}
+	if o.DrivenBy != "" {
+		pairs = append(pairs, [2]string{"driven by", fmt.Sprintf("%s since %s", o.DrivenBy, ideacli.When(o.DrivenAt))})
 	}
 	if o.StopReason != "" {
 		pairs = append(pairs, [2]string{"stop reason", o.StopReason})

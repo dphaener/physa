@@ -6,6 +6,7 @@ import (
 	"github.com/dphaener/physa/client/run"
 	"github.com/dphaener/physa/internal/api"
 	"github.com/dphaener/physa/internal/engine/runs"
+	"github.com/dphaener/physa/internal/state/gate"
 	staterun "github.com/dphaener/physa/internal/state/run"
 )
 
@@ -14,11 +15,15 @@ func runOut(r staterun.Run) run.Out {
 		PR: r.PR, EndReason: r.EndReason, StderrTail: r.StderrTail, Started: stamp(r.Started), Ended: stamp(r.Ended)}
 }
 
-// showOut converts a run's detail at the boundary: every list is non-nil, so
-// it is [] in JSON, and what the record lacks is read off the items as given.
-func showOut(d staterun.Detail) run.ShowOut {
+// showOut converts a run's detail and its verdict at the boundary: every list
+// is non-nil, so it is [] in JSON, and what the record lacks is read off the
+// items as given.
+func showOut(d staterun.Detail, v gate.View) run.ShowOut {
 	out := run.ShowOut{Run: runOut(d.Run), Acceptance: []run.ItemOut{}, Outcomes: []run.OutcomeOut{}, Asks: []run.AskOut{}, Calls: []run.CallOut{}, Findings: []run.FindingOut{},
-		Lacks: run.LacksOut{Result: d.Commit == "", Items: []int{}}}
+		Lacks: run.LacksOut{Result: d.Commit == "", Items: []int{}}, Verdict: run.VerdictOut{Verdict: v.Verdict, Commit: v.Commit, Reasons: []run.ReasonOut{}}}
+	for _, r := range v.Reasons {
+		out.Verdict.Reasons = append(out.Verdict.Reasons, run.ReasonOut{Kind: r.Kind, Item: r.Item, Text: r.Text})
+	}
 	for _, it := range d.Acceptance {
 		item := run.ItemOut{Item: it.Item, Text: it.Text, Outcome: "missing"}
 		if o := it.Outcome; o != nil {
@@ -142,14 +147,16 @@ func runMethods(g getter, name func(context.Context, string) string, sup *runs.S
 				r, err := staterun.Finding(ctx, st, staterun.FindingIn{Run: in.Run, Check: in.Check, Level: in.Level, Text: in.Text})
 				return reportOut(r), refused(err)
 			}),
-		api.Define("run.show", "Shows a run, its acceptance items with their outcomes, its reports and what its record still lacks.",
+		api.Define("run.show", "Shows a run, its acceptance items with their outcomes, its reports, what its record still lacks and whether its change is ready.",
 			[]string{"The acceptance items are those of the plan revision the run recorded, in that plan's order, whatever the plan says now.",
 				"Before a result, an item shows the newest outcome reported for it, with its commit. Once the run has a result, an item shows the newest outcome reported for that result's commit, and is missing when it has outcomes only for other commits.",
 				"Outcomes, asks, calls and findings are listed oldest first. A stale outcome is listed with the reports and does not count for its item. A finding is the harness's word, said_by harness, never Physa's.",
 				"lacks says what the record lacks and nothing more: result is true when the run has no result, and items are the acceptance items whose outcome is missing; a failed or judged outcome is not lacking. Every list is [] when empty.",
+				"verdict says whether the change is ready, from structure alone, as last decided from the store: ready, held with every reason in a fixed order, or none for a run that ended in error or was stopped. It is decided a moment after each result and outcome; until then a new result is held as not decided yet. run.show never reads version control or the forge.",
 				runNotes + " It records nothing and adds no event."},
 			`{`+repo+`,"run":1}`,
-			`{"run":`+runJSON+`,"acceptance":[{"item":1,"text":"failure case: a bad input exits 2","outcome":"missing"}],"outcomes":[],"asks":[],"calls":[],"findings":[],"lacks":{"result":true,"items":[1]}}`,
+			`{"run":`+runJSON+`,"acceptance":[{"item":1,"text":"failure case: a bad input exits 2","outcome":"missing"}],"outcomes":[],"asks":[],"calls":[],"findings":[],"lacks":{"result":true,"items":[1]},`+
+				`"verdict":{"verdict":"held","reasons":[{"kind":"no-result","text":"the run has no result yet"}]}}`,
 			func(ctx context.Context, _ *api.Conn, in run.ShowIn) (run.ShowOut, error) {
 				st, err := g.open(ctx, in.Repo)
 				if err != nil {
@@ -159,7 +166,11 @@ func runMethods(g getter, name func(context.Context, string) string, sup *runs.S
 				if err != nil {
 					return run.ShowOut{}, refused(err)
 				}
-				return showOut(d), nil
+				v, err := gate.Show(ctx, st, in.Run)
+				if err != nil {
+					return run.ShowOut{}, refused(err)
+				}
+				return showOut(d, v), nil
 			}),
 	)
 }

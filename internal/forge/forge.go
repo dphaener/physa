@@ -4,6 +4,7 @@
 // refresh one PR, through PRs, and never merge, approve or auto-merge one.
 // A forge that offers Merged also lists the PRs merged since a time, each
 // with its review (marked when it requests changes) and its linked issues.
+// A forge that offers Statuses sets a commit's status.
 // A forge that offers MergedPages lists them one page at a time, and a forge
 // that limits how fast it answers says so with a RateLimit error.
 // Version control, never the
@@ -45,6 +46,34 @@ type PRs interface {
 	CreatePR(ctx context.Context, head, base, title, body string) (n int, url string, err error)
 	// EditPR replaces the body of PR n.
 	EditPR(ctx context.Context, n int, body string) error
+}
+
+// The states of a Status.
+const (
+	// StateSuccess marks a commit's status as passed.
+	StateSuccess = "success"
+	// StatePending marks a commit's status as not yet passed.
+	StatePending = "pending"
+)
+
+// Status is a commit status: one named line on a commit that a team can
+// require in its branch protection.
+type Status struct {
+	// Context names the status, such as "physa/record".
+	Context string
+	// State is StateSuccess or StatePending.
+	State string
+	// Description is one line saying why; the adapter cuts it to what the
+	// forge allows.
+	Description string
+}
+
+// Statuses sets a commit's status. It is separate from Forge because an
+// adapter may not offer it. It has no way to merge, close or edit a PR.
+type Statuses interface {
+	// SetStatus sets the status s on the commit, a full lowercase hex id.
+	// Setting the same status twice leaves the same status.
+	SetStatus(ctx context.Context, commit string, s Status) error
 }
 
 // Logins resolves changes' authors to forge logins. It is separate from

@@ -11,15 +11,18 @@ import (
 	"github.com/dphaener/physa/internal/forge/github"
 	"github.com/dphaener/physa/internal/state"
 	stateevidence "github.com/dphaener/physa/internal/state/evidence"
+	"github.com/dphaener/physa/internal/state/gate"
 	"github.com/dphaener/physa/internal/state/work"
 )
 
-// StateOptions registers the evidence poll and its retention in every repo's
-// state, with GitHub as the forge and git run in env, for the engine to run
-// with.
+// StateOptions registers the evidence poll and its retention, and the gate
+// that decides whether a run's change is ready with the commit status it
+// sends, in every repo's state, with GitHub as the forge and git run in env,
+// for the engine to run with.
 func StateOptions(env []string) state.Options {
-	timers, intents := stateevidence.Options(env, func(root string) forge.Forge { return github.New(root) })
-	return state.Options{Timers: timers, Intents: intents}
+	newForge := func(root string) forge.Forge { return github.New(root) }
+	timers, intents := stateevidence.Options(env, newForge)
+	return state.Options{Timers: timers, Intents: append(intents, gate.Options(env, newForge)...)}
 }
 
 // pursuitEvidenceMax caps the facts pursuit.show carries.

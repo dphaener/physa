@@ -451,7 +451,7 @@ Commands:
   call     Record a call: a small choice the run made on a person's behalf to keep going, with its reason, left for that person to check.
   finding  Record a finding: what one of the harness's checks found, at a level the harness names. It is the harness's word, never Physa's.
   outcome  Record the harness's verdict on one acceptance item of the run's change, for a commit: passed, failed or judged, and who vouches for it. Items count from 1. An outcome for a commit other than the run's latest result's is stale.
-  show     Show a run: the run, its acceptance items with their outcomes, every report on it, and what its record still lacks. The items are those of the plan revision the run recorded. A finding is the harness's word, never Physa's.
+  show     Show a run: the run, its acceptance items with their outcomes, every report on it, whether its change is ready, and what its record still lacks. The items are those of the plan revision the run recorded. A finding is the harness's word, never Physa's. The verdict is ready, held with what holds it, or none for a run that ended in error or was stopped.
 --- stderr
 
 $ physa run start --help
@@ -515,7 +515,7 @@ exit 0
 --- stdout
 usage: physa run show <run> [--json]
 
-Show a run: the run, its acceptance items with their outcomes, every report on it, and what its record still lacks. The items are those of the plan revision the run recorded. A finding is the harness's word, never Physa's.
+Show a run: the run, its acceptance items with their outcomes, every report on it, whether its change is ready, and what its record still lacks. The items are those of the plan revision the run recorded. A finding is the harness's word, never Physa's. The verdict is ready, held with what holds it, or none for a run that ended in error or was stopped.
 --- stderr
 
 $ physa skill --help
@@ -1341,7 +1341,7 @@ exit 2
 --- stderr
 usage: physa run show <run> [--json]
 
-Show a run: the run, its acceptance items with their outcomes, every report on it, and what its record still lacks. The items are those of the plan revision the run recorded. A finding is the harness's word, never Physa's.
+Show a run: the run, its acceptance items with their outcomes, every report on it, whether its change is ready, and what its record still lacks. The items are those of the plan revision the run recorded. A finding is the harness's word, never Physa's. The verdict is ready, held with what holds it, or none for a run that ended in error or was stopped.
 
 $ physa run show 1 2
 exit 2
@@ -1349,7 +1349,7 @@ exit 2
 --- stderr
 usage: physa run show <run> [--json]
 
-Show a run: the run, its acceptance items with their outcomes, every report on it, and what its record still lacks. The items are those of the plan revision the run recorded. A finding is the harness's word, never Physa's.
+Show a run: the run, its acceptance items with their outcomes, every report on it, whether its change is ready, and what its record still lacks. The items are those of the plan revision the run recorded. A finding is the harness's word, never Physa's. The verdict is ready, held with what holds it, or none for a run that ended in error or was stopped.
 
 $ physa run --bogus
 exit 2
@@ -1374,7 +1374,7 @@ Commands:
   call     Record a call: a small choice the run made on a person's behalf to keep going, with its reason, left for that person to check.
   finding  Record a finding: what one of the harness's checks found, at a level the harness names. It is the harness's word, never Physa's.
   outcome  Record the harness's verdict on one acceptance item of the run's change, for a commit: passed, failed or judged, and who vouches for it. Items count from 1. An outcome for a commit other than the run's latest result's is stale.
-  show     Show a run: the run, its acceptance items with their outcomes, every report on it, and what its record still lacks. The items are those of the plan revision the run recorded. A finding is the harness's word, never Physa's.
+  show     Show a run: the run, its acceptance items with their outcomes, every report on it, whether its change is ready, and what its record still lacks. The items are those of the plan revision the run recorded. A finding is the harness's word, never Physa's. The verdict is ready, held with what holds it, or none for a run that ended in error or was stopped.
 
 $ physa engine run --idle 0
 exit 2

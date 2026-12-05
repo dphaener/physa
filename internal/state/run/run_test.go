@@ -60,7 +60,7 @@ type env struct {
 
 // newEnv opens a scratch store with the pursuit "quiet", whose plan has the
 // changes flag and docs; a later revision dropped the change old. The run
-// kinds are registered (see startKinds).
+// kinds are registered (see startKinds and gateKind).
 func newEnv(t *testing.T) *env { return openEnv(t, true) }
 
 // openEnv is newEnv, with the run kinds registered or not.
@@ -80,6 +80,7 @@ func openEnv(t *testing.T, kinds bool) *env {
 	o := state.Options{Now: c.Now, StoreDir: dir}
 	if kinds {
 		o.Timers, o.Intents = startKinds(hold)
+		o.Intents = append(o.Intents, gateKind(hold))
 	}
 	s, err := state.Open(st, o)
 	if err != nil {
@@ -106,6 +107,47 @@ func openEnv(t *testing.T, kinds bool) *env {
 		}
 	}
 	return e
+}
+
+// gateKind stands in for the gate's kind, which Result and Outcome write and
+// internal/state/gate registers (this package cannot import it). As the start
+// kind's does, its Do waits until hold is closed and does nothing, so no
+// intent is done, and no intent.done event appended, behind a test's back.
+func gateKind(hold chan struct{}) state.IntentKind {
+	return state.IntentKind{Name: GateKind, Repeat: "the test's Do does nothing.", Do: func(ctx context.Context, _ state.Intent) (string, error) {
+		select {
+		case <-hold:
+			return "", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}}
+}
+
+// gates returns the payload of every gate intent written, oldest first.
+func (e *env) gates() []GatePayload {
+	e.t.Helper()
+	rows, err := e.st.DB().Query(`SELECT payload FROM intents WHERE kind = ? ORDER BY id`, GateKind)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer rows.Close()
+	out := []GatePayload{}
+	for rows.Next() {
+		var body string
+		var p GatePayload
+		if err := rows.Scan(&body); err != nil {
+			e.t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(body), &p); err != nil {
+			e.t.Fatal(err)
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		e.t.Fatal(err)
+	}
+	return out
 }
 
 func (e *env) create(change string) Run {
@@ -385,6 +427,64 @@ func TestEachWriteAddsOneEvent(t *testing.T) {
 	}
 	if d.Findings[0].SaidBy != SaidByHarness || d.Asks[0].Question != "Which flag name?" || d.Calls[0].Reason != "matches the docs" {
 		t.Fatalf("reports = %+v %+v %+v", d.Asks, d.Calls, d.Findings)
+	}
+}
+
+// TestResultAndOutcomeWriteTheGateIntent: each result and each outcome writes
+// one gate intent with the run as that transaction had it, and nothing else
+// a harness reports does.
+func TestResultAndOutcomeWriteTheGateIntent(t *testing.T) {
+	e := newEnv(t)
+	r := e.create("flag")
+	e.outcome(r.ID, 1, shaA)
+	e.result(r.ID, shaA)
+	e.outcome(r.ID, 1, shaB)
+	if _, err := Result(bg, e.s, ResultIn{Run: r.ID, Branch: "feat/again", Commit: shaB, PR: "pr"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Ask(bg, e.s, AskIn{Run: r.ID, Question: "Which?"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Call(bg, e.s, CallIn{Run: r.ID, Choice: "this", Reason: "why"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Finding(bg, e.s, FindingIn{Run: r.ID, Check: "lint", Level: "note", Text: "fine"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetState(bg, e.s, StateIn{Run: r.ID, State: StateDone}); err == nil {
+		t.Fatal("a state for an ended run was accepted")
+	}
+	base := GatePayload{Run: r.ID, Store: e.dir, Pursuit: "quiet", Change: "flag"}
+	with := func(commit, branch string) GatePayload { p := base; p.Commit, p.Branch = commit, branch; return p }
+	want := []GatePayload{with("", ""), with(shaA, "feat/flag"), with(shaA, "feat/flag"), with(shaB, "feat/again")}
+	if got := e.gates(); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("gate intents =\n%+v\nwant\n%+v", got, want)
+	}
+	var raw string
+	if err := e.st.DB().QueryRow(`SELECT payload FROM intents WHERE kind = ? ORDER BY id DESC LIMIT 1`, GateKind).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"run":`, `"store":`, `"commit":`, `"branch":`, `"pursuit":`, `"change":`} {
+		if !strings.Contains(raw, key) {
+			t.Errorf("the payload %s lacks the key %s", raw, key)
+		}
+	}
+}
+
+// TestResultAndOutcomeNeedTheGateKind: with the gate's kind not registered a
+// result and an outcome fail whole, storing nothing.
+func TestResultAndOutcomeNeedTheGateKind(t *testing.T) {
+	e := openEnv(t, false)
+	r := e.create("flag")
+	before := e.dump() + fmt.Sprint(e.count("intents"), e.count("run_outcomes"))
+	if _, err := Result(bg, e.s, ResultIn{Run: r.ID, Branch: "feat/flag", Commit: shaA, PR: "pr"}); err == nil || !strings.Contains(err.Error(), GateKind) {
+		t.Errorf("a result with no gate kind: err = %v, want it to fail naming the kind", err)
+	}
+	if _, err := Outcome(bg, e.s, OutcomeIn{Run: r.ID, Item: 1, Verdict: "passed", Commit: shaA, VouchedBy: "checker"}); err == nil || !strings.Contains(err.Error(), GateKind) {
+		t.Errorf("an outcome with no gate kind: err = %v, want it to fail naming the kind", err)
+	}
+	if after := e.dump() + fmt.Sprint(e.count("intents"), e.count("run_outcomes")); after != before {
+		t.Fatalf("a failed write stored something:\nbefore %s\nafter %s", before, after)
 	}
 }
 

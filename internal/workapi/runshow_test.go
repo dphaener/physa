@@ -8,9 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dphaener/physa/client/run"
 	"github.com/dphaener/physa/internal/repos"
+	"github.com/dphaener/physa/internal/state/gate"
+	staterun "github.com/dphaener/physa/internal/state/run"
 	"github.com/dphaener/physa/internal/store"
 )
 
@@ -68,6 +71,40 @@ func (e *env) counts() []int {
 	return ns
 }
 
+// settled polls the store, with a deadline, until the engine has carried out
+// every gate and status intent written so far, so the gate's run.verdict
+// events have landed before a test counts events.
+func (e *env) settled() {
+	e.t.Helper()
+	dir, err := repos.StoreDir(e.repo, e.env)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	db, err := store.OpenReadOnly(context.Background(), filepath.Join(dir, "physa.db"))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer db.Close()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	end := time.NewTimer(20 * time.Second)
+	defer end.Stop()
+	for {
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM intents WHERE state = 'pending' AND kind IN (?, ?)`, staterun.GateKind, gate.StatusKind).Scan(&n); err != nil {
+			e.t.Fatal(err)
+		}
+		if n == 0 {
+			return
+		}
+		select {
+		case <-tick.C:
+		case <-end.C:
+			e.t.Fatal("the gate's intents never settled")
+		}
+	}
+}
+
 func TestRunShowFreshRunLacksEverything(t *testing.T) {
 	e, r := showEnv(t)
 	s := e.show(r.ID)
@@ -89,6 +126,26 @@ func TestRunShowFreshRunLacksEverything(t *testing.T) {
 	if strings.Contains(string(raw["lacks"]), "null") || strings.Contains(string(raw["acceptance"]), "null") {
 		t.Errorf("null in lacks %s or acceptance %s", raw["lacks"], raw["acceptance"])
 	}
+}
+
+// TestRunShowFreshRunIsHeldForNoResult: a fresh run's verdict is held for
+// the result it lacks, and its reply holds no null anywhere.
+func TestRunShowFreshRunIsHeldForNoResult(t *testing.T) {
+	e, r := showEnv(t)
+	s := e.show(r.ID)
+	if s.Verdict.Verdict != "held" || s.Verdict.Commit != "" || len(s.Verdict.Reasons) != 1 ||
+		s.Verdict.Reasons[0].Kind != "no-result" || s.Verdict.Reasons[0].Item != 0 || s.Verdict.Reasons[0].Text == "" {
+		t.Fatalf("verdict = %+v; want held for no-result alone", s.Verdict)
+	}
+	var raw json.RawMessage
+	e.must("run.show", map[string]any{"run": r.ID}, &raw)
+	if strings.Contains(string(raw), "null") {
+		t.Errorf("run.show holds null: %s", raw)
+	}
+	if !strings.Contains(string(raw), `"verdict":{"verdict":"held","reasons":[{"kind":"no-result","text":`) {
+		t.Errorf("run.show's verdict = %s", raw)
+	}
+	t.Logf("a fresh run's reply: %s", raw)
 }
 
 func TestRunShowOutcomesBeforeAndAfterAResult(t *testing.T) {
@@ -171,6 +228,7 @@ func TestRunShowWritesNothing(t *testing.T) {
 	e, r := showEnv(t)
 	e.report(r.ID, 1, "passed", shaA)
 	e.must("run.ask", map[string]any{"run": r.ID, "question": "q"}, nil)
+	e.settled()
 	before := e.counts()
 	e.show(r.ID)
 	e.show(r.ID)

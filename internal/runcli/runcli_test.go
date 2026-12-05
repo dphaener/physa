@@ -26,6 +26,9 @@ import (
 	"github.com/dphaener/physa/internal/ideacli"
 	"github.com/dphaener/physa/internal/proc"
 	"github.com/dphaener/physa/internal/repos"
+	"github.com/dphaener/physa/internal/state"
+	"github.com/dphaener/physa/internal/state/gate"
+	staterun "github.com/dphaener/physa/internal/state/run"
 	"github.com/dphaener/physa/internal/store"
 	"github.com/dphaener/physa/internal/workapi"
 )
@@ -65,8 +68,9 @@ type tenv struct {
 	c    *client.Client
 	tmp  string
 	repo string
-	genv []string // the environment of the engine's git and of te.git
-	st   *sql.DB  // the store, read-only, once opened
+	genv []string   // the environment of the engine's git and of te.git
+	st   *sql.DB    // the store, read-only, once opened
+	ff   *fakeForge // the forge the engine's gate sets commit statuses on
 }
 
 // newTest runs an engine with the work methods and a run supervisor in this
@@ -74,8 +78,9 @@ type tenv struct {
 // with a map of one capability and a first commit, and seeds an active
 // pursuit whose plan has one change with three acceptance items. The
 // engine's environment marks an agent's session, which the processes it
-// starts must not see; its supervisor has short durations and no evidence
-// kinds, so no forge is ever called, and it is closed when the test ends.
+// starts must not see; its supervisor has short durations, no evidence kinds
+// and the gate's kinds with the test's fake forge te.ff, so no real forge is
+// ever called, and it is closed when the test ends.
 // The commands run in the repo with that settings directory, name the person
 // cy, and nothing may start an engine and nothing is interactive. Tests that
 // call it start an engine, so they stay serial.
@@ -87,7 +92,7 @@ func newTest(t *testing.T) *tenv {
 	}
 	t.Cleanup(func() { os.RemoveAll(tmp) })
 	genv := append(slices.Clip(os.Environ()), "XDG_CONFIG_HOME="+filepath.Join(tmp, "config"))
-	te := &tenv{t: t, tmp: tmp, genv: genv}
+	te := &tenv{t: t, tmp: tmp, genv: genv, ff: &fakeForge{}}
 	te.repo = te.gitRepo(filepath.Join(tmp, "repo"))
 	putMap(t, te.repo)
 	te.git(te.repo, "add", ".")
@@ -98,6 +103,7 @@ func newTest(t *testing.T) *tenv {
 	done := make(chan error, 1)
 	eenv := append(slices.Clip(genv), "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=a-session")
 	methods, opts, closeRuns := workapi.Engine(workapi.EngineIn{Env: eenv, Name: func(context.Context, string) string { return "" },
+		State: state.Options{Intents: gate.Options(eenv, func(string) forge.Forge { return te.ff })},
 		Grace: 200 * time.Millisecond, ResultTimeout: 2 * time.Second, StopTimeout: 2 * time.Second})
 	go func() {
 		done <- engine.Run(ctx, engine.Options{Env: eenv, Dir: dir, Idle: time.Minute, Version: "test", Methods: methods, State: opts})
@@ -184,6 +190,36 @@ func (te *tenv) git(dir string, args ...string) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		te.t.Fatalf("git %v: %v: %s", args, err, out)
 	}
+}
+
+// gitOut runs git in the test's repo with the test's git settings and
+// returns what it printed, trimmed.
+func (te *tenv) gitOut(args ...string) string {
+	te.t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Dir, cmd.Env = te.repo, te.genv
+	out, err := cmd.Output()
+	if err != nil {
+		te.t.Fatalf("git %v: %v", args, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// commit makes a commit with message on the tip of the branch (on the first
+// commit when the branch does not exist yet), moves the branch to it without
+// touching the work tree, and returns its full sha. A message ending in
+// "Change: <pursuit>/<change>" gives the commit that trailer.
+func (te *tenv) commit(branch, message string) string {
+	te.t.Helper()
+	parent := "refs/heads/" + branch
+	verify := exec.Command("git", "rev-parse", "-q", "--verify", parent)
+	verify.Dir, verify.Env = te.repo, te.genv
+	if verify.Run() != nil {
+		parent = "HEAD"
+	}
+	sha := te.gitOut("commit-tree", parent+"^{tree}", "-p", parent, "-m", message)
+	te.git(te.repo, "update-ref", "refs/heads/"+branch, sha)
+	return sha
 }
 
 // call calls method on the engine for the test's repo.
@@ -294,10 +330,29 @@ func (te *tenv) count(query string, args ...any) int {
 // reportTables are the tables a harness's reports are stored in.
 var reportTables = []string{"run_outcomes", "run_asks", "run_calls", "run_findings"}
 
-// snapshot is what the store holds about runs: each run's row and the
-// number of reports and events.
+// settled waits until the engine has carried out every gate and status
+// intent written so far: the verdict of each result and outcome is decided,
+// with its events, so nothing of the gate's lands behind a test's back.
+func (te *tenv) settled() {
+	te.t.Helper()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	end := time.NewTimer(20 * time.Second)
+	defer end.Stop()
+	for te.count(`SELECT count(*) FROM intents WHERE state = 'pending' AND kind IN (?, ?)`, staterun.GateKind, gate.StatusKind) != 0 {
+		select {
+		case <-tick.C:
+		case <-end.C:
+			te.t.Fatal("the gate's intents never settled")
+		}
+	}
+}
+
+// snapshot is what the store holds about runs, once the gate has settled:
+// each run's row and the number of reports and events.
 func (te *tenv) snapshot() string {
 	te.t.Helper()
+	te.settled()
 	var b strings.Builder
 	rows, err := te.db().Query(`SELECT id, state, coalesce(branch, ''), coalesce(commit_sha, ''), coalesce(end_reason, ''), coalesce(ended_at, '') FROM runs ORDER BY id`)
 	if err != nil {

@@ -1,8 +1,8 @@
 // Package github is the GitHub adapter of the forge interface: it reads
-// GitHub through the gh command, and opens or refreshes a PR only through
-// the forge.PRs methods in pulls.go; it never merges. It tells a missing or
-// unauthenticated gh, and a repo with no GitHub remote, apart from an answer
-// of "not found".
+// GitHub through the gh command, opens or refreshes a PR only through the
+// forge.PRs methods in pulls.go, and sets a commit's status in status.go; it
+// never merges. It tells a missing or unauthenticated gh, and a repo with no
+// GitHub remote, apart from an answer of "not found".
 package github
 
 import (
@@ -24,6 +24,7 @@ var (
 	_ forge.PRs         = (*Client)(nil)
 	_ forge.Merged      = (*Client)(nil)
 	_ forge.MergedPages = (*Client)(nil)
+	_ forge.Statuses    = (*Client)(nil)
 )
 
 // Error is a gh command that exited non-zero.

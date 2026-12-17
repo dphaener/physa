@@ -1,6 +1,6 @@
 # Architecture 17: group before recover
 
-Draft 0.1, 2026-12-02, by Myxo at the owner's ask ("yes, draft the grouping-step doc"); not settled, with questions for the owner in §8. Uses `.physa/glossary.md` terms only. Amends architecture 15: a new phase between place and recover (15 §3), and consolidation's capability merge (15 §3 step 6.1) moves into it.
+Draft 0.2, 2026-12-17, by Myxo at the owner's ask ("yes, draft the grouping-step doc"); settled with the owner (§8), the prototype next. Uses `.physa/glossary.md` terms only. Amends architecture 15: a new phase between place and recover (15 §3), and consolidation's capability merge (15 §3 step 6.1) moves into it.
 
 ## 1. Why
 
@@ -71,11 +71,13 @@ A prototype in the lab, on records that are already stored, before a plan:
 
 The prototype costs a few dollars on Mastodon, and the sample recovery about $20. If it doesn't bring the map near something a team can review, this design goes back to draft before any plan.
 
-## 8. For the owner
+## 8. Settled with the owner (2026-12-17)
 
-1. **The phase** of §2: one session that groups between place and recover, with place run again, and consolidation's capability merge moving into it (§4). Recommended.
-2. **No count** (§3), with "too small" as the only size test the session gets. The alternative is a range the session aims for, which 15 §4 ruled out for the walk. Recommended: no count, and see what the prototype gives.
-3. **Web and backend.** Should the session join a feature's screens to the backend capability they serve by default? The field report suggests yes. A team that ships its web app as its own product would want them apart. Recommended: join by default, since the definition's "true however the code is arranged" already says the user's promise doesn't follow the layer.
-4. **The prototype first** (§7), and this design back to draft if it fails. Recommended.
+All four as recommended: "all four as recommended".
+
+1. **The phase** of §2: one session that groups between place and recover, with place run again, and consolidation's capability merge moving into it (§4).
+2. **No count** (§3), with "too small" as the only size test the session gets. What the prototype gives decides whether that holds.
+3. **Web and backend** are joined by default: a feature's screens go with the backend capability they serve, since the definition's "true however the code is arranged" already says the user's promise doesn't follow the layer. A team that ships its web app as its own product is the case to watch.
+4. **The prototype first** (§7), and this design back to draft if it fails.
 
 Not in this design, and going separately: gather counting a stop as complete when its PRs reach within a day of the window's start, gather's wait covering a full reset of the primary limit, and initstats reading code-first init's phases (all from the same field report).

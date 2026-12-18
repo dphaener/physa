@@ -1,6 +1,6 @@
 # Architecture 17: group before recover, review through areas
 
-Draft 0.3, 2026-12-18, by Myxo, redrafted after the prototype (§7) at the owner's word: "reviewability through parents, go ahead and redraft". Draft 0.2 was settled on 2026-12-17 (§9) and said this design goes back to draft if the prototype failed; it did, against the bar that draft assumed. Uses `.physa/glossary.md` terms only, and proposes one new one (§4). Amends architecture 15: a new phase between place and recover (15 §3), consolidation's capability merge (15 §3 step 6.1) moving into it, and areas kept in the map instead of dropped after init (15 §3 step 2).
+Draft 0.3, 2026-12-18, settled (§8); by Myxo, redrafted after the prototype (§7) at the owner's word: "reviewability through parents, go ahead and redraft". Draft 0.2 was settled on 2026-12-17 (§9) and said this design goes back to draft if the prototype failed; it did, against the bar that draft assumed. Uses `.physa/glossary.md` terms only, and proposes one new one (§4). Amends architecture 15: a new phase between place and recover (15 §3), consolidation's capability merge (15 §3 step 6.1) moving into it, and areas kept in the map instead of dropped after init (15 §3 step 2).
 
 ## 1. Why
 
@@ -95,7 +95,9 @@ Draft 0.2's baseline of 1,556 PRs in one capability on Mastodon couldn't be repr
 
 **Before a plan:** step 2 as draft 0.2 had it, now testing whether groups are better than their members: recover a seeded sample of 20 groups and the 20 capability sets they replace, and have a blind judge compare the two maps' entries (15 §2), about $20. And areas tested by reading: Discourse run 2's 116 areas with their capabilities under them, rendered as `physa map review` would, for the owner to say whether a team could review it.
 
-## 8. For the owner
+## 8. Settled with the owner (2026-12-18)
+
+The owner approved this draft as written, all five as recommended: "Approved".
 
 1. **Keep areas in the map** (§4), reversing 15's "area drops off after we're done initializing". Recommended: it is the level the owner chose to review through, and init already makes it.
 2. **The term.** Recommended: **Area**, the word init already uses, with the glossary entry in §4. A different word if "area" reads as code layout to a team.

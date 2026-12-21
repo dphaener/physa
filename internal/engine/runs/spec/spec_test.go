@@ -3,14 +3,23 @@ package spec
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dphaener/physa/internal/mapfolder"
 	"github.com/dphaener/physa/internal/mapslice"
 	"github.com/dphaener/physa/internal/plan"
+	"github.com/dphaener/physa/internal/signal"
+	"github.com/dphaener/physa/internal/state"
+	stateplan "github.com/dphaener/physa/internal/state/plan"
+	staterun "github.com/dphaener/physa/internal/state/run"
+	"github.com/dphaener/physa/internal/state/work"
+	"github.com/dphaener/physa/internal/store"
 )
 
 func lineIndex(t *testing.T, lines []string, want string) int {
@@ -161,4 +170,62 @@ func TestSliceUnreadableMap(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "alpha") {
 		t.Errorf("err = %v, want one naming the capability", err)
 	}
+}
+
+// openState opens a scratch store in the test's temp dir with the pursuit
+// "quiet", as internal/state/run's tests make it, on a fixed clock.
+func openState(t *testing.T) *state.State {
+	t.Helper()
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "repo", ".git", "physa")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
+	s, err := state.Open(st, state.Options{Now: func() time.Time { return now }, StoreDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close(ctx) })
+	sig := signal.Signal{Claim: "People get fewer pings.", For: "pings fall", Against: "pings stay", Window: "2026-12-15", Resolver: "ana"}
+	if _, err := work.AddIdea(ctx, s, work.IdeaIn{Text: "quiet", Slug: "quiet", Person: "ana"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := work.StartPursuit(ctx, s, work.PursueIn{Slug: "quiet", Signal: sig, Person: "ana"}); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestOfIsTheRecordedRevision(t *testing.T) {
+	ctx := context.Background()
+	s := openState(t)
+	recorded := plan.Change{Name: "flag", Capability: "ideas", What: "Do flag.", Acceptance: []string{"it works", "failure case: it refuses", "it is documented"}}
+	if _, err := stateplan.Set(ctx, s, stateplan.SetIn{Pursuit: "quiet", Person: "ana", Plan: plan.Plan{Changes: []plan.Change{recorded}}}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := staterun.Create(ctx, s, staterun.CreateIn{Pursuit: "quiet", Change: "flag", Level: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := plan.Plan{Changes: []plan.Change{{Name: "flag", Capability: "ideas", What: "Do flag, reworded.", Acceptance: []string{"it works now"}, MustNot: []string{"break docs"}}}}
+	if _, err := stateplan.Set(ctx, s, stateplan.SetIn{Pursuit: "quiet", Reason: "reworded", Person: "ana", Plan: p}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Of(ctx, s, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Run != r || fmt.Sprintf("%+v", got.Change) != fmt.Sprintf("%+v", recorded) {
+		t.Fatalf("Of = %+v, want run %+v and the recorded %+v", got, r, recorded)
+	}
+	if _, err := Of(ctx, s, 999); !errors.Is(err, staterun.ErrUnknownRun) {
+		t.Fatalf("Of an unknown run = %v, want %v", err, staterun.ErrUnknownRun)
+	}
+	t.Logf("run %d at revision %d: %+v", r.ID, r.PlanRevision, got.Change)
 }

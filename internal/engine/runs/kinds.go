@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dphaener/physa/internal/state"
+	"github.com/dphaener/physa/internal/state/needsyou"
 	staterun "github.com/dphaener/physa/internal/state/run"
 )
 
@@ -75,7 +76,7 @@ func (s *Supervisor) record(tx *state.Tx, in state.Intent, result string) error 
 		reason, failed = reasonLost, true
 	}
 	if failed {
-		if err := staterun.Lost(tx, p.Run, reason); err != nil {
+		if err := needsyou.Lost(tx, p.Run, reason); err != nil {
 			return err
 		}
 	}
@@ -89,11 +90,15 @@ func (s *Supervisor) record(tx *state.Tx, in state.Intent, result string) error 
 
 // fire is the watch timer's Fire. While the supervisor holds the run, or its
 // start is still pending, it sets the timer again, which keeps the engine up.
-// It ends as error a run whose mark exists but whose process this engine does
+// For a run it holds it first checks for a stall, on its transaction: Needs
+// you's Watch is given when the run's process last wrote to its terminal,
+// read under the table lock, and the stall time the run was started with. It
+// ends as error a run whose mark exists but whose process this engine does
 // not hold (the engine stopped while it ran) and one whose start can no
-// longer happen. For a run that has ended it sets nothing, and asks the
-// supervisor to end a process it still holds for it. It does no slow work:
-// one stat at most.
+// longer happen. For a run that has ended it sets nothing, checks nothing,
+// and asks the supervisor to end a process it still holds for it. It does no
+// slow work: one stat at most, and what Watch reads and writes in the
+// transaction.
 func (s *Supervisor) fire(tx *state.Tx, t state.Timer) error {
 	var p staterun.StartPayload
 	if err := json.Unmarshal(t.Payload, &p); err != nil {
@@ -105,15 +110,18 @@ func (s *Supervisor) fire(tx *state.Tx, t state.Timer) error {
 	}
 	k := key{p.Store, p.Run}
 	again := func() error { return tx.SetTimer(t.Kind, t.Key, tx.Now().Add(staterun.WatchEvery), t.Payload) }
-	switch {
+	switch output, held := s.output(k); {
 	case !r.Ended.IsZero():
 		s.ended(k)
 		return nil
-	case s.holds(k):
+	case held:
+		if err := needsyou.Watch(tx, p.Run, output, p.Stall); err != nil {
+			return err
+		}
 		return again()
 	}
 	if _, err := os.Stat(filepath.Join(runDir(p.Store, p.Run), markName)); err == nil {
-		return staterun.Lost(tx, p.Run, reasonLost)
+		return needsyou.Lost(tx, p.Run, reasonLost)
 	}
 	pending, err := staterun.StartPending(tx, p.Run)
 	if err != nil {
@@ -122,7 +130,7 @@ func (s *Supervisor) fire(tx *state.Tx, t state.Timer) error {
 	if pending {
 		return again()
 	}
-	return staterun.Lost(tx, p.Run, reasonNever)
+	return needsyou.Lost(tx, p.Run, reasonNever)
 }
 
 // ended tells a run the supervisor holds that it has ended in the store. A

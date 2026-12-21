@@ -80,18 +80,26 @@ func TestStateReports(t *testing.T) {
 func TestAskReports(t *testing.T) {
 	te := newTest(t)
 	id := te.newRun()
-	if out := te.ok(with([]string{"run", "ask", "Should quiet also hide warnings?"}, runFlag(id)...)...); out != fmt.Sprintf("Recorded an ask on run %d.\n", id) {
-		t.Errorf("text = %q", out)
+	want := fmt.Sprintf("Recorded ask 1 on run %d.\nIt waits in Needs you for a person's answer. For a run the engine started, the answer will be "+
+		"the file answer-1.json in the directory of the run's spec file; physa run show %d shows the answer for any run.\n", id, id)
+	if out := te.ok(with([]string{"run", "ask", "Should quiet also hide warnings?"}, runFlag(id)...)...); out != want {
+		t.Errorf("text = %q, want %q", out, want)
 	}
 	var out run.ReportOut
 	decode(t, te.ok(with([]string{"run", "ask", "And errors?", "--json"}, runFlag(id)...)...), &out)
-	if out.ID == 0 || out.Stale || out.SaidBy != "" {
+	if out.ID != 2 || out.Stale || out.SaidBy != "" || !out.Waits {
 		t.Errorf("--json = %+v", out)
 	}
-	if n := te.reports("run_asks", id); n != 2 {
-		t.Errorf("%d asks stored, want 2", n)
+	// An ask on a run that has ended is stored and waits for nobody.
+	te.result(id, shaA)
+	want = fmt.Sprintf("Recorded ask 3 on run %d.\nThe run has ended, so nobody is asked.\n", id)
+	if out := te.ok(with([]string{"run", "ask", "Too late?"}, runFlag(id)...)...); out != want {
+		t.Errorf("text on an ended run = %q, want %q", out, want)
 	}
-	if q := te.text("run_asks", "question", id); q != "And errors?" {
+	if n := te.reports("run_asks", id); n != 3 {
+		t.Errorf("%d asks stored, want 3", n)
+	}
+	if q := te.text("run_asks", "question", id); q != "Too late?" {
 		t.Errorf("stored ask %q", q)
 	}
 }
@@ -419,7 +427,7 @@ func TestNewlinesAreStoredUnchanged(t *testing.T) {
 
 // TestUsageNamesEveryFlag ties each leaf's usage line to its flags.
 func TestUsageNamesEveryFlag(t *testing.T) {
-	root := command.New("physa", "", nil, nil, commandFor(&ideacli.Env{}))
+	root := command.New("physa", "", nil, nil, commandsFor(&ideacli.Env{})...)
 	if problems := command.Drift(root); len(problems) > 0 {
 		t.Errorf("usage drift:\n%s", strings.Join(problems, "\n"))
 	}

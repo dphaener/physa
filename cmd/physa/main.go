@@ -93,7 +93,7 @@ func rootCommand(d deps) *cobra.Command {
 	root.AddCommand(pursuitcli.Commands(d.proc(), d.newForge)...)
 	root.AddCommand(evidencecli.Command(d.proc(), d.newForge))
 	root.AddCommand(harnesscli.Command(d.proc()))
-	root.AddCommand(runcli.Command(d.proc()))
+	root.AddCommand(runcli.Commands(d.proc())...)
 	root.AddCommand(skillcli.Command(d.proc(), pursuitcli.Current))
 	root.AddCommand(enginecli.Commands(version, d.proc())...)
 	root.AddCommand(

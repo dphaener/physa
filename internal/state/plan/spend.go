@@ -145,8 +145,9 @@ func breaker(tx *state.Tx, pu pursuit, spent int64, at string) error {
 }
 
 // Land records each planned open change named in landed as landed, with
-// event change.landed, then sets an active pursuit done, with event pursuit.done,
-// once every change in its plan has landed. Repeating it changes nothing.
+// event change.landed, ending its open error items with nobody named, then
+// sets an active pursuit done, with event pursuit.done, once every change in
+// its plan has landed. Repeating it changes nothing.
 func Land(ctx context.Context, s work.Submitter, slug string, landed map[string]progress.Landing) error {
 	return s.Submit(ctx, func(tx *state.Tx) error {
 		pu, err := lookupPursuit(tx, slug)
@@ -170,6 +171,11 @@ func Land(ctx context.Context, s work.Submitter, slug string, landed map[string]
 			}
 			if _, err := tx.Exec(`UPDATE changes SET state = 'landed', landed_commit = ?, landed_at = ?, updated_at = ? WHERE id = ?`,
 				l.Commit, stamp(l.At), at, id); err != nil {
+				return err
+			}
+			// A landed change is run no more: nobody is waited on for its
+			// runs that ended in error.
+			if _, err := tx.Exec(`UPDATE needs_you SET done_at = ? WHERE change_id = ? AND kind = 'error' AND done_at IS NULL`, at, id); err != nil {
 				return err
 			}
 			if err := tx.Event("change.landed", "change", id, "", map[string]any{"pursuit": pu.slug, "change": name, "commit": l.Commit}); err != nil {

@@ -22,24 +22,31 @@ const (
 
 // StartPayload is the payload of a run's start intent and of its watch timer:
 // the run, the store directory and the repo's root (its grandparent), the
-// pursuit and change, and the bound start, result and stop command lines.
+// pursuit and change, the bound start, result and stop command lines, and the
+// time with no progress after which the run is stalled. A payload stored
+// without the stall time reads 0, the default.
 type StartPayload struct {
-	Run     int64  `json:"run"`
-	Store   string `json:"store"`
-	Root    string `json:"root"`
-	Pursuit string `json:"pursuit"`
-	Change  string `json:"change"`
-	Start   string `json:"start"`
-	Result  string `json:"result"`
-	Stop    string `json:"stop"`
+	Run     int64         `json:"run"`
+	Store   string        `json:"store"`
+	Root    string        `json:"root"`
+	Pursuit string        `json:"pursuit"`
+	Change  string        `json:"change"`
+	Start   string        `json:"start"`
+	Result  string        `json:"result"`
+	Stop    string        `json:"stop"`
+	Stall   time.Duration `json:"stall,omitempty"`
 }
 
 // StartIn starts a run on the pursuit's planned change, at a level 0 to 3,
-// with the harness binding's start, result and stop command lines.
+// with the harness binding's start, result and stop command lines and its
+// stall time.
 type StartIn struct {
 	Pursuit, Change              string
 	Level                        int
 	StartCmd, ResultCmd, StopCmd string
+	// Stall is the time with no progress after which the run is stalled, 0
+	// for the default.
+	Stall time.Duration
 }
 
 // StopIn stops a run, saying who stopped it.
@@ -66,7 +73,8 @@ func Start(ctx context.Context, s work.Submitter, in StartIn) (Run, error) {
 			return err
 		}
 		p := StartPayload{Run: out.ID, Store: tx.StoreDir(), Pursuit: out.Pursuit, Change: out.Change,
-			Start: in.StartCmd, Result: in.ResultCmd, Stop: in.StopCmd}
+			Start: in.StartCmd, Result: in.ResultCmd, Stop: in.StopCmd,
+			Stall: in.Stall}
 		if p.Store != "" {
 			p.Root = filepath.Dir(filepath.Dir(p.Store))
 		}
@@ -95,7 +103,7 @@ func Stop(ctx context.Context, s work.Submitter, in StopIn) (Run, error) {
 			return err
 		}
 		if !r.Ended.IsZero() {
-			return refuse(ErrEnded, "the run %d %s; it cannot be stopped", r.ID, ending(r, true))
+			return refuse(ErrEnded, "the run %d %s; it cannot be stopped", r.ID, Ending(r, true))
 		}
 		reason := "stopped by " + in.By
 		if _, err := tx.Exec(`UPDATE runs SET state = ?, ended_at = ?, end_reason = ? WHERE id = ?`,

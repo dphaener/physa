@@ -463,3 +463,25 @@ func TestPursuitDriveAndAgainSchemasDescribeTheirFields(t *testing.T) {
 		}
 	}
 }
+
+func TestRunStartCarriesTheStallTime(t *testing.T) {
+	dir, toml := harness(t)
+	e := startEnvWith(t, func(context.Context, string) string { return "cy" }, toml+"stall = \"45m\"\n")
+	var r run.Out
+	e.must("run.start", map[string]any{"pursuit": "try-a-quiet-mode", "change": "first-step"}, &r)
+	pid, err := strconv.Atoi(strings.TrimSpace(waitFile(t, filepath.Join(dir, "pid"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var intent, timer string
+	e.row(`SELECT payload FROM intents WHERE kind = '`+staterun.StartKind+`'`, &intent)
+	e.row(`SELECT payload FROM timers WHERE kind = '`+staterun.WatchKind+`'`, &timer)
+	for what, body := range map[string]string{"start intent": intent, "watch timer": timer} {
+		var p staterun.StartPayload
+		if err := json.Unmarshal([]byte(body), &p); err != nil || p.Run != r.ID || p.Stall != 45*time.Minute {
+			t.Errorf("%s payload = %s (%v), want run %d with a stall of 45m", what, body, err, r.ID)
+		}
+	}
+	e.must("run.stop", map[string]any{"run": r.ID}, nil)
+	waitGone(t, pid)
+}

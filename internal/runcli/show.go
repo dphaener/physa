@@ -21,7 +21,8 @@ const usageShow = "physa run show <run> [--json]"
 func (r reports) showCommand() *cobra.Command {
 	var asJSON bool
 	return leaf("show", usageShow,
-		"Show a run: the run, its acceptance items with their outcomes, every report on it, whether its change is ready, and what its record still lacks. "+
+		"Show a run: the run, its acceptance items with their outcomes, every report on it with each ask's answer and who gave it, "+
+			"whether its change is ready, and what its record still lacks. "+
 			"The items are those of the plan revision the run recorded. A finding is the harness's word, never Physa's. "+
 			"The verdict is ready, held with what holds it, or none for a run that ended in error or was stopped.",
 		job(func(args []string, stdout, stderr io.Writer) int {
@@ -126,7 +127,11 @@ func showReports(v *ideacli.View, out run.ShowOut) {
 	section("Outcomes", lines)
 	lines = nil
 	for _, a := range out.Asks {
-		lines = append(lines, ideacli.When(a.At)+"  "+oneLine(a.Question))
+		answer := "unanswered"
+		if a.AnsweredBy != "" {
+			answer = fmt.Sprintf("answered by %s at %s: %s", oneLine(a.AnsweredBy), ideacli.When(a.AnsweredAt), oneLine(a.Answer))
+		}
+		lines = append(lines, ideacli.When(a.At)+"  "+oneLine(a.Question)+"  "+answer)
 	}
 	section("Asks", lines)
 	lines = nil

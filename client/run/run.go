@@ -96,4 +96,23 @@ type ReportOut struct {
 	ID     int64  `json:"id" desc:"The report's id."`
 	Stale  bool   `json:"stale" desc:"True for an outcome whose commit is not the run's latest result's."`
 	SaidBy string `json:"said_by,omitempty" desc:"harness, on a finding: the harness's word, never Physa's."`
+	Waits  bool   `json:"waits,omitempty" desc:"True on an ask that waits in Needs you: the run had not ended, so it is blocked until a person answers with run.answer. Left out on an ask of an ended run, which waits for nobody."`
+}
+
+// AnswerIn is run.answer's input: a person's answer to an ask.
+type AnswerIn struct {
+	Repo   string `json:"repo" desc:"The repo, as an absolute path to it or to a directory inside it."`
+	Ask    int64  `json:"ask" desc:"The ask's id, as run.ask replied it."`
+	Answer string `json:"answer" desc:"The person's answer."`
+	By     string `json:"by,omitempty" desc:"The person who answers; never an agent and never a run. Left out, the engine names the person running Physa on its machine, as the CLI does."`
+}
+
+// AnswerOut is a stored answer to an ask.
+type AnswerOut struct {
+	Run        int64  `json:"run" desc:"The id of the run that asked."`
+	Ask        int64  `json:"ask" desc:"The ask's id."`
+	Answer     string `json:"answer" desc:"The answer, as stored."`
+	AnsweredBy string `json:"answered_by" desc:"The person who answered."`
+	AnsweredAt string `json:"answered_at" desc:"When, RFC 3339 in UTC."`
+	State      string `json:"state" desc:"The run's state after the answer: blocked while another ask is open, else the state the harness last reported, working when it reported none."`
 }

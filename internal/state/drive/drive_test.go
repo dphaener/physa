@@ -18,6 +18,7 @@ import (
 	"github.com/dphaener/physa/internal/progress"
 	"github.com/dphaener/physa/internal/signal"
 	"github.com/dphaener/physa/internal/state"
+	"github.com/dphaener/physa/internal/state/needsyou"
 	stateplan "github.com/dphaener/physa/internal/state/plan"
 	staterun "github.com/dphaener/physa/internal/state/run"
 	"github.com/dphaener/physa/internal/state/work"
@@ -303,10 +304,11 @@ func (e *env) drive(slug, by string) Status {
 	return st
 }
 
-// result ends the run at a PR, as its harness's result does.
+// result ends the run at a PR, as its harness's result does, through Needs
+// you as the engine's callers write a run.
 func (e *env) result(run int64, pr string) {
 	e.t.Helper()
-	if _, err := staterun.Result(bg, e.s, staterun.ResultIn{Run: run, Branch: "work", Commit: strings.Repeat("a", 40), PR: pr}); err != nil {
+	if _, err := needsyou.Result(bg, e.s, staterun.ResultIn{Run: run, Branch: "work", Commit: strings.Repeat("a", 40), PR: pr}); err != nil {
 		e.t.Fatal(err)
 	}
 	e.settle()

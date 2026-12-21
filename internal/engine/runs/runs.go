@@ -4,14 +4,16 @@ import (
 	"cmp"
 	"context"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dphaener/physa/internal/engine/bound"
 	"github.com/dphaener/physa/internal/state"
+	"github.com/dphaener/physa/internal/state/needsyou"
+	"github.com/dphaener/physa/internal/state/needsyou/answerfile"
 	staterun "github.com/dphaener/physa/internal/state/run"
 )
 
@@ -35,11 +37,10 @@ const (
 // started: no engine starts a second one for the run once it exists.
 const markName = "started"
 
-// runDir is a run's directory, under the store directory: the one place that
-// says where it is. It holds the run's spec file and its started mark.
-func runDir(store string, run int64) string {
-	return filepath.Join(store, "runs", strconv.FormatInt(run, 10))
-}
+// runDir is a run's directory, under the store directory. It holds the run's
+// spec file, its started mark and the answers to its asks; the answer's
+// package is the one place that says where it is.
+func runDir(store string, run int64) string { return answerfile.Dir(store, run) }
 
 // Options configures a Supervisor.
 type Options struct {
@@ -56,6 +57,10 @@ type Options struct {
 	// ResultTimeout and StopTimeout are the deadlines of the bound result
 	// and stop commands; 0 means 2 minutes and 30 seconds.
 	ResultTimeout, StopTimeout time.Duration
+	// Now is the state's clock, which times a run's terminal output so the
+	// watch timer can compare it with the transaction's time; nil means
+	// time.Now.
+	Now func() time.Time
 }
 
 // StopIn stops a run, saying who stopped it. Store is the repo's store
@@ -83,6 +88,10 @@ type held struct {
 	started chan struct{} // closed when Do has finished its step
 	end     chan struct{} // one slot: the watch timer asks the loop to end the process
 	done    chan struct{} // closed when the run's loop has returned
+	// output is when the run's process last wrote to its terminal, by
+	// Options.Now, nil while it has not. The terminal's reader sets it and
+	// the watch timer reads it; it is kept here only, never in the store.
+	output atomic.Pointer[time.Time]
 
 	// Guarded by the table lock.
 	live      bool               // the process was started and its loop runs
@@ -101,11 +110,15 @@ type Supervisor struct {
 	// mu is the table lock. Lock order: the watch timer's Fire and the start
 	// intent's Record run on a state's loop, inside a transaction, so they
 	// take only this lock, for a map read or a flag write, and Fire's signal
-	// to a run's loop is a non-blocking send. The lock is never held across
-	// a Submit, a subprocess, a Wait or an End: those block on the loop Fire
+	// to a run's loop is a non-blocking send. Fire's stall check follows it
+	// too: it takes the lock to read whether the run is held and when it
+	// last wrote to its terminal, lets go, and only then writes through
+	// Needs you on its own transaction. The lock is never held across a
+	// Submit, a subprocess, a Wait or an End: those block on the loop Fire
 	// runs on, or for seconds. A stop and a run's loop are serialised
 	// without it: Stop cancels the loop's result command and waits for the
-	// loop to return before it writes.
+	// loop to return before it writes. A terminal read takes no lock and
+	// writes nothing to the store: it sets the held run's atomic time.
 	mu     sync.Mutex
 	get    func(ctx context.Context, root string) (*state.State, error)
 	runs   map[key]*held
@@ -118,6 +131,9 @@ func New(o Options) *Supervisor {
 	o.Grace = cmp.Or(o.Grace, 5*time.Second)
 	o.ResultTimeout = cmp.Or(o.ResultTimeout, 2*time.Minute)
 	o.StopTimeout = cmp.Or(o.StopTimeout, 30*time.Second)
+	if o.Now == nil {
+		o.Now = time.Now
+	}
 	return &Supervisor{o: o, get: o.State, runs: map[key]*held{}}
 }
 
@@ -153,11 +169,17 @@ func (s *Supervisor) drop(h *held) {
 	}
 }
 
-// holds reports whether the table holds the run, starting or live.
-func (s *Supervisor) holds(k key) bool {
+// output reports whether the table holds the run, starting or live, and when
+// its process last wrote to its terminal: the zero time when it has not.
+func (s *Supervisor) output(k key) (time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.runs[k] != nil
+	if h := s.runs[k]; h == nil {
+		return time.Time{}, false
+	} else if at := h.output.Load(); at != nil {
+		return *at, true
+	}
+	return time.Time{}, true
 }
 
 // Live returns how many runs the supervisor holds, starting or live, for
@@ -190,8 +212,9 @@ func (s *Supervisor) setFinishing(h *held, on bool) {
 // run for either. For a run the supervisor holds it cuts a result command in
 // flight, runs the stop line the run was started with, ends the process and
 // waits for it; for one that is still starting it makes the start start
-// nothing; for any other it runs in.StopCmd. Then it records the stop and
-// removes the run's directory.
+// nothing; for any other it runs in.StopCmd. Then it records the stop through
+// Needs you, which ends the run's open items and adds none, and removes the
+// run's directory.
 //
 // Once the run is known not to have ended, Stop finishes whatever happens to
 // ctx: it works on a context of its own, bounded by StopTimeout plus twice
@@ -200,14 +223,14 @@ func (s *Supervisor) setFinishing(h *held, on bool) {
 func (s *Supervisor) Stop(ctx context.Context, st *state.State, in StopIn) (staterun.Run, error) {
 	record := staterun.StopIn{Run: in.Run, By: in.By}
 	if strings.TrimSpace(in.By) == "" {
-		return staterun.Stop(ctx, st, record) // refuses: nobody is named
+		return needsyou.Stop(ctx, st, record) // refuses: nobody is named
 	}
 	d, err := staterun.Show(ctx, st, in.Run)
 	if err != nil {
 		return staterun.Run{}, err
 	}
 	if !d.Ended.IsZero() {
-		return staterun.Stop(ctx, st, record) // refuses, naming how it ended
+		return needsyou.Stop(ctx, st, record) // refuses, naming how it ended
 	}
 	limit := s.o.StopTimeout + 2*s.o.Grace
 	own, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
@@ -232,7 +255,7 @@ func (s *Supervisor) Stop(ctx context.Context, st *state.State, in StopIn) (stat
 	// A context of its own again: ending the process may have used the first up.
 	own, cancel = context.WithTimeout(context.WithoutCancel(ctx), limit)
 	defer cancel()
-	out, err := staterun.Stop(own, st, record)
+	out, err := needsyou.Stop(own, st, record)
 	if err == nil {
 		_ = os.RemoveAll(runDir(in.Store, in.Run)) // a directory left behind harms nothing
 	}

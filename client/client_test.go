@@ -2,12 +2,15 @@ package client_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/dphaener/physa/client"
+	"github.com/dphaener/physa/client/run"
 	"github.com/dphaener/physa/internal/api"
 )
 
@@ -200,5 +204,56 @@ func TestCloseTwice(t *testing.T) {
 	}
 	if err := c.Close(); err != nil {
 		t.Fatalf("second Close = %v", err)
+	}
+}
+
+// TestNeedsYouAndAnswerTypesDescribeEachField checks the wire types of
+// run.answer and needs_you.list, and the fields an ask's reply and run.show
+// gained, each carry a JSON name and a description.
+func TestNeedsYouAndAnswerTypesDescribeEachField(t *testing.T) {
+	t.Parallel()
+	for _, v := range []any{run.AnswerIn{}, run.AnswerOut{}, run.AskOut{}, run.ReportOut{}, client.NeedsYouIn{}, client.NeedsYouOut{}, client.NeedsYouItem{}, client.NeedOut{}} {
+		ty := reflect.TypeOf(v)
+		for i := range ty.NumField() {
+			f := ty.Field(i)
+			if f.Tag.Get("json") == "" || f.Tag.Get("desc") == "" {
+				t.Errorf("%s.%s has no json name or no desc", ty.Name(), f.Name)
+			}
+		}
+	}
+	for _, kind := range []string{"appetite", "breaker", "abandoned", "ask", "stall", "error"} {
+		if f, _ := reflect.TypeOf(client.NeedOut{}).FieldByName("Kind"); !strings.Contains(f.Tag.Get("desc"), kind) {
+			t.Errorf("NeedOut.Kind's desc does not name %s", kind)
+		}
+	}
+}
+
+// TestNeedsYouAndAnswerJSON pins what is left out: waits on a report that
+// waits for nobody, the answer of an unanswered ask, and the parts an item
+// does not name; an empty list is [].
+func TestNeedsYouAndAnswerJSON(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		v    any
+		want string
+	}{
+		{run.ReportOut{ID: 1}, `{"id":1,"stale":false}`},
+		{run.ReportOut{ID: 1, Waits: true}, `{"id":1,"stale":false,"waits":true}`},
+		{run.AskOut{ID: 2, Question: "q", At: "t"}, `{"id":2,"question":"q","at":"t"}`},
+		{run.AskOut{ID: 2, Question: "q", At: "t", Answer: "a", AnsweredBy: "ann", AnsweredAt: "u"}, `{"id":2,"question":"q","at":"t","answer":"a","answered_by":"ann","answered_at":"u"}`},
+		{run.AnswerIn{Repo: "/r", Ask: 2, Answer: "a"}, `{"repo":"/r","ask":2,"answer":"a"}`},
+		{run.AnswerOut{Run: 1, Ask: 2, Answer: "a", AnsweredBy: "ann", AnsweredAt: "u", State: "working"}, `{"run":1,"ask":2,"answer":"a","answered_by":"ann","answered_at":"u","state":"working"}`},
+		{client.NeedsYouOut{Items: []client.NeedsYouItem{}}, `{"items":[]}`},
+		{client.NeedsYouItem{Kind: "appetite", Person: "ann", Pursuit: "p", Text: "x", At: "t"}, `{"kind":"appetite","person":"ann","pursuit":"p","text":"x","at":"t"}`},
+		{client.NeedsYouItem{Kind: "call", Person: "ann", Pursuit: "p", Change: "c", Run: 1, Text: "x", MadeBy: "the harness of run 1, on behalf of ann", At: "t"},
+			`{"kind":"call","person":"ann","pursuit":"p","change":"c","run":1,"text":"x","made_by":"the harness of run 1, on behalf of ann","at":"t"}`},
+	} {
+		got, err := json.Marshal(c.v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != c.want {
+			t.Errorf("%T: got %s, want %s", c.v, got, c.want)
+		}
 	}
 }

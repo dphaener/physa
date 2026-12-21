@@ -18,6 +18,7 @@ import (
 	"github.com/dphaener/physa/internal/engine/pty"
 	specfile "github.com/dphaener/physa/internal/engine/runs/spec"
 	"github.com/dphaener/physa/internal/state"
+	"github.com/dphaener/physa/internal/state/needsyou"
 	staterun "github.com/dphaener/physa/internal/state/run"
 )
 
@@ -37,7 +38,7 @@ func (s *Supervisor) start(ctx context.Context, h *held) string {
 	if err != nil {
 		return failed("reaching the repo's state", err)
 	}
-	spec, err := staterun.Spec(ctx, st, p.Run)
+	spec, err := specfile.Of(ctx, st, p.Run)
 	if err != nil {
 		return failed("reading the run's change", err)
 	}
@@ -161,13 +162,20 @@ func (w *watch) wait() {
 }
 
 // read drains the terminal until its output ends: it queues the state
-// reports and types the terminal's answers to the program's queries.
+// reports and types the terminal's answers to the program's queries. After
+// each read that returned bytes it sets the held run's last output time, in
+// memory: output is the run's progress, a state report the loop will skip as
+// a repeat included, and no read writes to the store.
 func (w *watch) read() {
 	defer close(w.eof)
 	var r osc.Reader
 	out, buf := w.proc.Output(), make([]byte, 4096)
 	for {
 		n, err := out.Read(buf)
+		if n > 0 {
+			at := w.s.o.Now()
+			w.h.output.Store(&at)
+		}
 		reports, answers := r.Feed(buf[:n])
 		if len(answers) > 0 {
 			_, _ = w.proc.Write(answers) // a terminal that takes no answer is ending: the next Read says so
@@ -261,8 +269,11 @@ func unwritten(ctx, askCtx context.Context, err error) next {
 	return fault
 }
 
-// reports applies the queued reports in order: each state is written unless
-// it is the last one this loop wrote, and every done asks for the result.
+// reports applies the queued reports in order: each state is written through
+// Needs you unless it is the last one this loop wrote, and every done asks
+// for the result. A skipped repeat loses nothing: Needs you keeps the state
+// the harness last reported in the store, and gives it back to a run whose
+// last open ask is answered.
 func (w *watch) reports(ctx, askCtx context.Context) next {
 	for reports := w.q.take(); len(reports) > 0; reports = w.q.take() {
 		for _, r := range reports {
@@ -270,7 +281,7 @@ func (w *watch) reports(ctx, askCtx context.Context) next {
 				return how
 			}
 			if r.State != w.last {
-				if _, err := staterun.SetState(ctx, w.st, staterun.StateIn{Run: w.h.p.Run, State: r.State}); err != nil {
+				if _, err := needsyou.SetState(ctx, w.st, staterun.StateIn{Run: w.h.p.Run, State: r.State}); err != nil {
 					return unwritten(ctx, askCtx, err)
 				}
 				w.last = r.State
@@ -307,7 +318,7 @@ func (w *watch) ask(ctx, askCtx context.Context, final bool) next {
 		// Marked before the write, so a Fire that sees the run ended by it
 		// never cuts the stop line short.
 		w.s.setFinishing(w.h, true)
-		_, err := staterun.Result(ctx, w.st, in)
+		_, err := needsyou.Result(ctx, w.st, in)
 		if err == nil {
 			return finished
 		}
@@ -320,7 +331,7 @@ func (w *watch) ask(ctx, askCtx context.Context, final bool) next {
 	if !final {
 		return goOn
 	}
-	if _, err := staterun.SetState(ctx, w.st, staterun.StateIn{Run: p.Run, State: staterun.StateError, Reason: reason, StderrTail: out.Stderr}); err != nil {
+	if _, err := needsyou.SetState(ctx, w.st, staterun.StateIn{Run: p.Run, State: staterun.StateError, Reason: reason, StderrTail: out.Stderr}); err != nil {
 		return unwritten(ctx, askCtx, err)
 	}
 	return errored

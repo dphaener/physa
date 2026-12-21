@@ -7,50 +7,10 @@ import (
 	"github.com/dphaener/physa/internal/api"
 	"github.com/dphaener/physa/internal/engine/runs"
 	"github.com/dphaener/physa/internal/state/gate"
+	"github.com/dphaener/physa/internal/state/needsyou"
 	staterun "github.com/dphaener/physa/internal/state/run"
+	"github.com/dphaener/physa/internal/workapi/runout"
 )
-
-func runOut(r staterun.Run) run.Out {
-	return run.Out{ID: r.ID, Pursuit: r.Pursuit, Change: r.Change, PlanRevision: r.PlanRevision, Level: r.Level, State: r.State, Branch: r.Branch, Commit: r.Commit,
-		PR: r.PR, EndReason: r.EndReason, StderrTail: r.StderrTail, Started: stamp(r.Started), Ended: stamp(r.Ended)}
-}
-
-// showOut converts a run's detail and its verdict at the boundary: every list
-// is non-nil, so it is [] in JSON, and what the record lacks is read off the
-// items as given.
-func showOut(d staterun.Detail, v gate.View) run.ShowOut {
-	out := run.ShowOut{Run: runOut(d.Run), Acceptance: []run.ItemOut{}, Outcomes: []run.OutcomeOut{}, Asks: []run.AskOut{}, Calls: []run.CallOut{}, Findings: []run.FindingOut{},
-		Lacks: run.LacksOut{Result: d.Commit == "", Items: []int{}}, Verdict: run.VerdictOut{Verdict: v.Verdict, Commit: v.Commit, Reasons: []run.ReasonOut{}}}
-	for _, r := range v.Reasons {
-		out.Verdict.Reasons = append(out.Verdict.Reasons, run.ReasonOut{Kind: r.Kind, Item: r.Item, Text: r.Text})
-	}
-	for _, it := range d.Acceptance {
-		item := run.ItemOut{Item: it.Item, Text: it.Text, Outcome: "missing"}
-		if o := it.Outcome; o != nil {
-			item.Outcome, item.Commit, item.VouchedBy = o.Verdict, o.Commit, o.VouchedBy
-		} else {
-			out.Lacks.Items = append(out.Lacks.Items, it.Item)
-		}
-		out.Acceptance = append(out.Acceptance, item)
-	}
-	for _, o := range d.Outcomes {
-		out.Outcomes = append(out.Outcomes, run.OutcomeOut{ID: o.ID, Item: o.Item, Verdict: o.Verdict, Commit: o.Commit, VouchedBy: o.VouchedBy, Stale: o.Stale, At: stamp(o.At)})
-	}
-	for _, a := range d.Asks {
-		out.Asks = append(out.Asks, run.AskOut{ID: a.ID, Question: a.Question, At: stamp(a.At)})
-	}
-	for _, c := range d.Calls {
-		out.Calls = append(out.Calls, run.CallOut{ID: c.ID, Choice: c.Choice, Reason: c.Reason, At: stamp(c.At)})
-	}
-	for _, f := range d.Findings {
-		out.Findings = append(out.Findings, run.FindingOut{ID: f.ID, Check: f.Check, Level: f.Level, Text: f.Text, SaidBy: f.SaidBy, At: stamp(f.At)})
-	}
-	return out
-}
-
-func reportOut(r staterun.Report) run.ReportOut {
-	return run.ReportOut{ID: r.ID, Stale: r.Stale, SaidBy: r.SaidBy}
-}
 
 // runMethods are the ten methods on runs: run.start and run.stop start a
 // run's process and stop it through the supervisor sup, seven record a run
@@ -74,8 +34,8 @@ func runMethods(g getter, name func(context.Context, string) string, sup *runs.S
 				if err != nil {
 					return run.Out{}, err
 				}
-				r, err := staterun.Create(ctx, st, staterun.CreateIn{Pursuit: in.Pursuit, Change: in.Change, Level: in.Level})
-				return runOut(r), refused(err)
+				r, err := needsyou.Create(ctx, st, staterun.CreateIn{Pursuit: in.Pursuit, Change: in.Change, Level: in.Level})
+				return runout.Run(r), refused(err)
 			}),
 		api.Define("run.result", "Records where a run's work ended up: its branch, its commit and its pull request.",
 			[]string{"The commit is a full sha. The first result ends the run. A later one replaces its commit, making outcomes for the old commit stale, and keeps its end time.",
@@ -86,12 +46,13 @@ func runMethods(g getter, name func(context.Context, string) string, sup *runs.S
 				if err != nil {
 					return run.Out{}, err
 				}
-				r, err := staterun.Result(ctx, st, staterun.ResultIn{Run: in.Run, Branch: in.Branch, Commit: in.Commit, PR: in.PR})
-				return runOut(r), refused(err)
+				r, err := needsyou.Result(ctx, st, staterun.ResultIn{Run: in.Run, Branch: in.Branch, Commit: in.Commit, PR: in.PR})
+				return runout.Run(r), refused(err)
 			}),
 		api.Define("run.state", "Sets a run's state: working, blocked, done or error.",
 			[]string{"working, blocked and done are reports and never end a run; error ends it, as a result does. Whether a run is over is its ended time, never its state.",
 				"Any state for an ended run, a stopped one or a late error included, replies bad_request saying how it ended; stopped is set only by the engine, through run.stop. reason is optional and only goes with error.",
+				"While an ask is open the run stays blocked: a reported working, blocked or done is kept as an event, and the run takes the last one reported once its last open ask is answered. error ends the run and lands in Needs you.",
 				"stderr_tail is optional and kept to its last 4096 bytes.", runNotes},
 			`{`+repo+`,"run":1,"state":"done"}`, runJSON,
 			func(ctx context.Context, _ *api.Conn, in run.StateIn) (run.Out, error) {
@@ -99,8 +60,8 @@ func runMethods(g getter, name func(context.Context, string) string, sup *runs.S
 				if err != nil {
 					return run.Out{}, err
 				}
-				r, err := staterun.SetState(ctx, st, staterun.StateIn{Run: in.Run, State: in.State, Reason: in.Reason, StderrTail: in.StderrTail})
-				return runOut(r), refused(err)
+				r, err := needsyou.SetState(ctx, st, staterun.StateIn{Run: in.Run, State: in.State, Reason: in.Reason, StderrTail: in.StderrTail})
+				return runout.Run(r), refused(err)
 			}),
 		api.Define("run.outcome", "Records the harness's verdict on one acceptance item, for a commit, and who vouched for it.",
 			[]string{"The verdict is passed, failed or judged; the commit is a full sha; item counts from 1; vouched_by is required, and an outcome without it replies bad_request and stores nothing.",
@@ -111,19 +72,20 @@ func runMethods(g getter, name func(context.Context, string) string, sup *runs.S
 				if err != nil {
 					return run.ReportOut{}, err
 				}
-				r, err := staterun.Outcome(ctx, st, staterun.OutcomeIn{Run: in.Run, Item: in.Item, Verdict: in.Verdict, Commit: in.Commit, VouchedBy: in.VouchedBy})
-				return reportOut(r), refused(err)
+				r, err := needsyou.Outcome(ctx, st, staterun.OutcomeIn{Run: in.Run, Item: in.Item, Verdict: in.Verdict, Commit: in.Commit, VouchedBy: in.VouchedBy})
+				return runout.Report(r), refused(err)
 			}),
-		api.Define("run.ask", "Records a question the harness asks a person.",
-			[]string{"The question must not be empty. It is taken after the run has ended.", runNotes},
+		api.Define("run.ask", "Records an ask: the harness asks a person, and the run waits for the answer.",
+			[]string{"The question must not be empty. It is taken after the run has ended, stored on the run's record only, and waits for nobody.",
+				"An ask on a run that has not ended blocks the run and lands in Needs you for the pursuit's person; waits is true in the reply. A person answers with run.answer.", runNotes},
 			`{`+repo+`,"run":1,"question":"Should quiet also hide warnings?"}`, reportJSON,
 			func(ctx context.Context, _ *api.Conn, in run.AskIn) (run.ReportOut, error) {
 				st, err := g.open(ctx, in.Repo)
 				if err != nil {
 					return run.ReportOut{}, err
 				}
-				r, err := staterun.Ask(ctx, st, staterun.AskIn{Run: in.Run, Question: in.Question})
-				return reportOut(r), refused(err)
+				a, err := needsyou.Ask(ctx, st, staterun.AskIn{Run: in.Run, Question: in.Question})
+				return runout.Asked(a), refused(err)
 			}),
 		api.Define("run.call", "Records a call the harness made, and why.",
 			[]string{"The choice and the reason must not be empty. It is taken after the run has ended.", runNotes},
@@ -133,8 +95,8 @@ func runMethods(g getter, name func(context.Context, string) string, sup *runs.S
 				if err != nil {
 					return run.ReportOut{}, err
 				}
-				r, err := staterun.Call(ctx, st, staterun.CallIn{Run: in.Run, Choice: in.Choice, Reason: in.Reason})
-				return reportOut(r), refused(err)
+				r, err := needsyou.Call(ctx, st, staterun.CallIn{Run: in.Run, Choice: in.Choice, Reason: in.Reason})
+				return runout.Report(r), refused(err)
 			}),
 		api.Define("run.finding", "Records what one of the harness's checks found.",
 			[]string{"A finding is recorded as the harness's word: said_by is harness, never Physa. The check, level and text must not be empty.", runNotes},
@@ -144,8 +106,8 @@ func runMethods(g getter, name func(context.Context, string) string, sup *runs.S
 				if err != nil {
 					return run.ReportOut{}, err
 				}
-				r, err := staterun.Finding(ctx, st, staterun.FindingIn{Run: in.Run, Check: in.Check, Level: in.Level, Text: in.Text})
-				return reportOut(r), refused(err)
+				r, err := needsyou.Finding(ctx, st, staterun.FindingIn{Run: in.Run, Check: in.Check, Level: in.Level, Text: in.Text})
+				return runout.Report(r), refused(err)
 			}),
 		api.Define("run.show", "Shows a run, its acceptance items with their outcomes, its reports, what its record still lacks and whether its change is ready.",
 			[]string{"The acceptance items are those of the plan revision the run recorded, in that plan's order, whatever the plan says now.",
@@ -170,7 +132,7 @@ func runMethods(g getter, name func(context.Context, string) string, sup *runs.S
 				if err != nil {
 					return run.ShowOut{}, refused(err)
 				}
-				return showOut(d, v), nil
+				return runout.Show(d, v), nil
 			}),
 	)
 }

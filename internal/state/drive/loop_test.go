@@ -10,6 +10,7 @@ import (
 	"github.com/dphaener/physa/internal/forge"
 	"github.com/dphaener/physa/internal/state/drive/decide"
 	"github.com/dphaener/physa/internal/state/drive/look"
+	"github.com/dphaener/physa/internal/state/needsyou"
 	stateplan "github.com/dphaener/physa/internal/state/plan"
 	staterun "github.com/dphaener/physa/internal/state/run"
 	"github.com/dphaener/physa/internal/state/work"
@@ -228,7 +229,7 @@ func TestAbandonedChangeWaitsForAPersonsAnswer(t *testing.T) {
 		t.Fatalf("%d open abandoned items for the run, want 1", n)
 	}
 	want := `the change "quiet/a" was abandoned: its PR ` + pr(1) + ` was closed without merging; to run it again: physa pursuit drive quiet --again a`
-	if text := e.text(`SELECT text FROM needs_you WHERE run_id = ?`, first); text != want {
+	if text := e.text(`SELECT text FROM needs_you WHERE kind = 'abandoned' AND run_id = ?`, first); text != want {
 		t.Fatalf("the item says %q, want %q", text, want)
 	}
 	if asked := e.ff.urls(); len(asked) != 1 {
@@ -246,7 +247,7 @@ func TestAbandonedChangeWaitsForAPersonsAnswer(t *testing.T) {
 		t.Fatalf("status after the answer = %v, want a ready", states(st))
 	}
 	e.wantRuns("right after the answer", "quiet", "a ended closed")
-	if by := e.text(`SELECT done_by FROM needs_you WHERE run_id = ? AND done_at IS NOT NULL`, first); by != "ana" {
+	if by := e.text(`SELECT done_by FROM needs_you WHERE kind = 'abandoned' AND run_id = ? AND done_at IS NOT NULL`, first); by != "ana" {
 		t.Fatalf("the item's done_by = %q, want ana", by)
 	}
 	if got := e.count(`SELECT again_run FROM changes WHERE name = 'a'`); int64(got) != first {
@@ -381,32 +382,128 @@ func TestAFailingForgeIsBackedOffAndAskedAgain(t *testing.T) {
 }
 
 // A run that ended without a PR holds its change until a person says to run
-// it again; only a run after that answer counts as new.
+// it again; only a run after that answer counts as new. A run that ended in
+// error also has one error item in Needs you (this plan's change: before it,
+// such a hold showed only in the status); a person's answer ends it, naming
+// them, and the next look starts a new run.
 func TestARunThatEndedWithoutAPRHoldsItsChange(t *testing.T) {
 	e := newEnv(t, nil)
 	e.pursuit("quiet", change("a"))
 	e.drive("quiet", "ana")
-	end := func() {
+	end := func() int64 {
 		t.Helper()
-		if _, err := staterun.SetState(bg, e.s, staterun.StateIn{Run: e.run("quiet", "a"), State: staterun.StateError, Reason: "it crashed"}); err != nil {
+		run := e.run("quiet", "a")
+		if _, err := needsyou.SetState(bg, e.s, staterun.StateIn{Run: run, State: staterun.StateError, Reason: "it crashed"}); err != nil {
 			t.Fatal(err)
 		}
 		for range 3 {
 			e.tick()
 		}
+		return run
 	}
-	end()
+	first := end()
 	e.wantRuns("after the run failed", "quiet", "a ended -")
 	e.wantStates("after the run failed", "quiet", "a held: "+decide.ReasonNoPR)
-	if n := e.count(`SELECT count(*) FROM needs_you`); n != 0 {
-		t.Fatalf("%d Needs you items, want none: this hold shows only in the status", n)
+	open := `SELECT count(*) FROM needs_you WHERE kind = 'error' AND person = 'ana' AND run_id = ? AND done_at IS NULL`
+	if n := e.count(open, first); n != 1 {
+		t.Fatalf("%d open error items for the run, want 1", n)
 	}
+	if n := e.count(`SELECT count(*) FROM needs_you`); n != 1 {
+		t.Fatalf("%d Needs you items, want the run's one error item", n)
+	}
+	e.c.Add(time.Second)
 	if _, err := Again(bg, e.s, AgainIn{Pursuit: "quiet", Change: "a", By: "ana"}); err != nil {
 		t.Fatal(err)
 	}
+	if n := e.count(`SELECT count(*) FROM needs_you WHERE kind = 'error' AND run_id = ? AND done_at = ? AND done_by = 'ana'`,
+		first, e.c.Now().Format(time.RFC3339)); n != 1 {
+		t.Fatal("the answer did not end the error item now, naming ana")
+	}
 	e.tick()
 	e.wantRuns("after the answer", "quiet", "a ended -", "a unended -")
-	end()
+	second := end()
 	e.wantRuns("after the second run failed", "quiet", "a ended -", "a ended -")
 	e.wantStates("after the second run failed", "quiet", "a held: "+decide.ReasonNoPR)
+	if n := e.count(open, second); n != 1 {
+		t.Fatalf("%d open error items for the second run, want 1", n)
+	}
+}
+
+// The loop starts a run through Needs you, so a later run of a change ends
+// the open error items of its earlier runs, naming nobody. A person's answer
+// already ends them; to see the start's own end, the test opens the first
+// run's item again by SQL after the answer, before the look that starts.
+func TestALaterRunEndsTheEarlierRunsErrorItem(t *testing.T) {
+	e := newEnv(t, nil)
+	e.pursuit("quiet", change("a"))
+	e.drive("quiet", "ana")
+	first := e.run("quiet", "a")
+	if _, err := needsyou.SetState(bg, e.s, staterun.StateIn{Run: first, State: staterun.StateError, Reason: "it crashed"}); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
+	if _, err := Again(bg, e.s, AgainIn{Pursuit: "quiet", Change: "a", By: "ana"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.DB().Exec(`UPDATE needs_you SET done_at = NULL, done_by = NULL WHERE kind = 'error' AND run_id = ?`, first); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
+	e.wantRuns("after the answer's look", "quiet", "a ended -", "a unended -")
+	if n := e.count(`SELECT count(*) FROM needs_you WHERE kind = 'error' AND run_id = ? AND done_at IS NOT NULL AND done_by IS NULL`, first); n != 1 {
+		t.Fatal("the later run's start did not end the earlier run's error item with nobody named")
+	}
+}
+
+// The trap: a run that asked has an ask item, and its PR closed without
+// merging still makes its change abandoned. Only an abandoned item stops a
+// second one; with the query that counted any item, none would be added.
+func TestAskedRunWithClosedPRIsAbandoned(t *testing.T) {
+	e := newEnv(t, newForge())
+	e.pursuit("quiet", change("a"))
+	e.drive("quiet", "ana")
+	first := e.run("quiet", "a")
+	if _, err := needsyou.Ask(bg, e.s, staterun.AskIn{Run: first, Question: "Which store?"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM needs_you WHERE kind = 'ask' AND run_id = ? AND done_at IS NULL`, first); n != 1 {
+		t.Fatalf("%d open ask items, want 1", n)
+	}
+	e.ff.say(pr(1), forge.PRClosed)
+	e.result(first, pr(1))
+	for range 3 {
+		e.tick()
+	}
+	e.wantRuns("after the PR closed", "quiet", "a ended closed")
+	e.wantStates("after the PR closed", "quiet", "a held: "+decide.ReasonAbandoned)
+	e.wantEvents("after the PR closed", map[string]int{"change.abandoned": 1})
+	if got := e.text(`SELECT group_concat(kind || ' ' || CASE WHEN done_at IS NULL THEN 'open' ELSE 'ended' END, ',')
+		FROM (SELECT kind, done_at FROM needs_you WHERE run_id = ? ORDER BY id)`, first); got != "ask ended,abandoned open" {
+		t.Fatalf("the run's items = %q, want its ended ask item and one open abandoned item", got)
+	}
+}
+
+// A look whose binding has a stall time starts a run whose start intent and
+// watch timer carry it.
+func TestLoopCarriesTheStallTime(t *testing.T) {
+	was := testBind
+	t.Cleanup(func() { testBind = was }) // registered first, so it runs after the env is closed
+	testBind.Stall = 45 * time.Minute
+	e := newEnv(t, newForge())
+	e.pursuit("quiet", change("a"))
+	e.drive("quiet", "ana")
+	e.wantRuns("after driving", "quiet", "a unended -")
+	if got := e.lastLook().Bind.Stall; got != 45*time.Minute {
+		t.Fatalf("the look's binding has a stall of %v, want 45m", got)
+	}
+	for _, q := range []string{
+		`SELECT payload FROM intents WHERE kind = '` + staterun.StartKind + `'`,
+		`SELECT payload FROM timers WHERE kind = '` + staterun.WatchKind + `'`,
+	} {
+		body := e.text(q)
+		var p staterun.StartPayload
+		if err := json.Unmarshal([]byte(body), &p); err != nil || p.Change != "a" || p.Stall != 45*time.Minute {
+			t.Fatalf("%s: payload %q (%v), want the run of a with a stall of 45m", q, body, err)
+		}
+	}
 }

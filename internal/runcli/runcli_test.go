@@ -28,6 +28,7 @@ import (
 	"github.com/dphaener/physa/internal/repos"
 	"github.com/dphaener/physa/internal/state"
 	"github.com/dphaener/physa/internal/state/gate"
+	"github.com/dphaener/physa/internal/state/needsyou/answerfile"
 	staterun "github.com/dphaener/physa/internal/state/run"
 	"github.com/dphaener/physa/internal/store"
 	"github.com/dphaener/physa/internal/workapi"
@@ -131,7 +132,7 @@ func (te *tenv) startEngine() {
 	eenv := append(slices.Clip(te.genv), "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=a-session")
 	ff := func(string) forge.Forge { return te.ff }
 	methods, opts, closeRuns := workapi.Engine(workapi.EngineIn{Env: eenv, Name: func(context.Context, string) string { return "" },
-		State: state.Options{Intents: gate.Options(eenv, ff)},
+		State: state.Options{Intents: slices.Concat(gate.Options(eenv, ff), answerfile.Kinds())},
 		Grace: 200 * time.Millisecond, ResultTimeout: 2 * time.Second, StopTimeout: 2 * time.Second,
 		Dir: te.dir, Forge: ff, DriveEvery: driveEvery, DriveForgeEvery: driveEvery})
 	go func() {
@@ -310,10 +311,10 @@ func (te *tenv) run(args ...string) (int, string, string) {
 }
 
 // execute runs a command line under a physa root holding the run command
-// built on e.
+// and physa needs-you built on e.
 func execute(e *ideacli.Env, args ...string) (int, string, string) {
 	var out, errb bytes.Buffer
-	root := command.New("physa", "", nil, nil, commandFor(e))
+	root := command.New("physa", "", nil, nil, commandsFor(e)...)
 	code := command.Execute(context.Background(), root, args, &out, &errb)
 	return code, out.String(), errb.String()
 }

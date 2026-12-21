@@ -20,6 +20,8 @@ const (
 	Unknown
 	// Missing is a required command that is absent, empty or blank.
 	Missing
+	// BadDuration is a stall that is a string but not a time above zero.
+	BadDuration
 )
 
 // Error is a binding that was read but is not valid. Problems are in file
@@ -52,7 +54,8 @@ type Problem struct {
 	// as for a missing key.
 	Line int
 	// Detail is, for a file that is not TOML, the TOML library's message; for
-	// a wrong type, what the key must be ("a string" or "a table").
+	// a wrong type, what the key must be ("a string" or "a table"); for a
+	// bad duration, what is wrong with the time and how to write it.
 	Detail string
 
 	// column puts problems on one line in order.
@@ -71,6 +74,8 @@ func (p Problem) String() string {
 		s = "unknown key " + p.Key
 	case Missing:
 		s = "missing key " + p.Key
+	case BadDuration:
+		s = p.Key + ": " + p.Detail
 	default:
 		s = "problem with key " + p.Key
 	}

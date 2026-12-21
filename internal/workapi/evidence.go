@@ -3,6 +3,7 @@ package workapi
 import (
 	"context"
 	"log"
+	"slices"
 
 	"github.com/dphaener/physa/client"
 	"github.com/dphaener/physa/internal/api"
@@ -12,6 +13,7 @@ import (
 	"github.com/dphaener/physa/internal/state"
 	stateevidence "github.com/dphaener/physa/internal/state/evidence"
 	"github.com/dphaener/physa/internal/state/gate"
+	"github.com/dphaener/physa/internal/state/needsyou/answerfile"
 	"github.com/dphaener/physa/internal/state/work"
 )
 
@@ -19,13 +21,14 @@ import (
 // runs with in production, for the evidence poll, the gate and the loop.
 func GitHub(root string) forge.Forge { return github.New(root) }
 
-// StateOptions registers the evidence poll and its retention, and the gate
+// StateOptions registers the evidence poll and its retention, the gate
 // that decides whether a run's change is ready with the commit status it
-// sends, in every repo's state, with GitHub as the forge and git run in env,
-// for the engine to run with.
+// sends, and the writing of an answer's file in its run's directory, in every
+// repo's state, with GitHub as the forge and git run in env, for the engine
+// to run with.
 func StateOptions(env []string) state.Options {
 	timers, intents := stateevidence.Options(env, GitHub)
-	return state.Options{Timers: timers, Intents: append(intents, gate.Options(env, GitHub)...)}
+	return state.Options{Timers: timers, Intents: slices.Concat(intents, gate.Options(env, GitHub), answerfile.Kinds())}
 }
 
 // pursuitEvidenceMax caps the facts pursuit.show carries.

@@ -11,6 +11,7 @@ import (
 	"github.com/dphaener/physa/internal/state"
 	"github.com/dphaener/physa/internal/state/drive/decide"
 	"github.com/dphaener/physa/internal/state/drive/look"
+	"github.com/dphaener/physa/internal/state/needsyou"
 	stateplan "github.com/dphaener/physa/internal/state/plan"
 	staterun "github.com/dphaener/physa/internal/state/run"
 	"github.com/dphaener/physa/internal/state/work"
@@ -97,8 +98,10 @@ func storeSeen(tx *state.Tx, pu pursuit, seen []look.Seen) error {
 
 // abandon records each change whose run's PR was closed without merging: for
 // a run whose PR is closed, whose change is planned and has not landed, and
-// that has no Needs you item yet, one abandoned item for the pursuit's
-// person, saying how to answer, with event change.abandoned. The run is left
+// that has no abandoned item yet, one abandoned item for the pursuit's
+// person, saying how to answer, with event change.abandoned. The run's other
+// items (an ask, a stall, an error) do not count: a run that asked and then
+// gave a PR that was closed is abandoned all the same. The run is left
 // as it ended. An open abandoned item whose change has since landed or left
 // the plan is ended with nobody named: nobody is waited on any more.
 func abandon(tx *state.Tx, pu pursuit) error {
@@ -109,7 +112,7 @@ func abandon(tx *state.Tx, pu pursuit) error {
 	var found []closed
 	err := each(tx, `SELECT r.id, c.id, r.pr, c.name FROM runs r JOIN changes c ON c.id = r.change_id
 		WHERE r.pursuit_id = ? AND r.pr_state = 'closed' AND c.planned = 1 AND c.state = 'open'
-		AND NOT EXISTS (SELECT 1 FROM needs_you n WHERE n.run_id = r.id) ORDER BY r.id`, pu.id,
+		AND NOT EXISTS (SELECT 1 FROM needs_you n WHERE n.run_id = r.id AND n.kind = 'abandoned') ORDER BY r.id`, pu.id,
 		func(scan func(...any) error) error {
 			var c closed
 			if err := scan(&c.run, &c.change, &c.pr, &c.name); err != nil {
@@ -171,7 +174,8 @@ func moveForge(tx *state.Tx, pu pursuit, p look.In, out look.Out, every time.Dur
 // the record's transaction. The free slots are the machine's slots less this
 // store's unended runs, every pursuit's, driven or not, less the runs the
 // engine holds for other stores. A look whose binding did not load starts
-// nothing.
+// nothing. Each start goes through Needs you, so a later run of a change ends
+// the open error items of its earlier runs.
 func start(tx *state.Tx, pu pursuit, out look.Out, o Options) error {
 	if out.BindError != "" {
 		return nil
@@ -189,13 +193,15 @@ func start(tx *state.Tx, pu pursuit, out look.Out, o Options) error {
 		in.Free -= o.Live(tx.StoreDir())
 	}
 	for _, name := range decide.Decide(in).Start {
-		_, err := staterun.Start(context.Background(), inTx{tx}, staterun.StartIn{Pursuit: pu.slug, Change: name,
-			Level: out.Bind.Level, StartCmd: out.Bind.Start, ResultCmd: out.Bind.Result, StopCmd: out.Bind.Stop})
+		_, err := needsyou.Start(context.Background(), inTx{tx}, staterun.StartIn{Pursuit: pu.slug, Change: name,
+			Level: out.Bind.Level, StartCmd: out.Bind.Start, ResultCmd: out.Bind.Result, StopCmd: out.Bind.Stop,
+			Stall: out.Bind.Stall})
 		// A start the store refuses skips that change. That is safe with no
-		// rollback only because Start refuses before it writes anything: its
-		// level and start command are checked before its command runs, and
-		// its command looks the pursuit and the change up before the run's
-		// row is inserted. Any other error fails the record.
+		// rollback only because Start refuses before it writes anything:
+		// needsyou.Start runs the run's own Start first and writes nothing
+		// before it, its level and start command are checked before its
+		// command runs, and its command looks the pursuit and the change up
+		// before the run's row is inserted. Any other error fails the record.
 		if refused := (*work.Refusal)(nil); errors.As(err, &refused) {
 			continue
 		} else if err != nil {

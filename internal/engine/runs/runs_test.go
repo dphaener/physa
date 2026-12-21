@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -22,6 +23,8 @@ import (
 	"github.com/dphaener/physa/internal/signal"
 	"github.com/dphaener/physa/internal/state"
 	stategate "github.com/dphaener/physa/internal/state/gate"
+	"github.com/dphaener/physa/internal/state/needsyou"
+	"github.com/dphaener/physa/internal/state/needsyou/answerfile"
 	stateplan "github.com/dphaener/physa/internal/state/plan"
 	staterun "github.com/dphaener/physa/internal/state/run"
 	"github.com/dphaener/physa/internal/state/work"
@@ -47,11 +50,39 @@ const (
 	valid   = `printf '{"branch":"feat/flag","commit":"` + sha + `","pr":"https://example.test/pr/1","more":1}'` + "\n"
 )
 
+// clock is the one fake clock the state and the supervisor share. It stands
+// still until a test moves it.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+// advance moves the clock on by d.
+func (e *env) advance(d time.Duration) {
+	e.c.mu.Lock()
+	defer e.c.mu.Unlock()
+	e.c.t = e.c.t.Add(d)
+}
+
+// holds reports whether s holds the run, starting or live.
+func (s *Supervisor) holds(k key) bool {
+	_, held := s.output(k)
+	return held
+}
+
 // env is a repo with a map, a store with the pursuit quiet and its plan, and
 // a state whose run kinds are the supervisor sup's.
 type env struct {
 	t                *testing.T
-	root, store, dir string // the repo's root, its store directory, the scripts' directory
+	c                *clock
+	stall            time.Duration // the stall time start gives a run; 0 is none, the default
+	root, store, dir string        // the repo's root, its store directory, the scripts' directory
 	st               *state.State
 	db               *sql.DB
 	o                Options
@@ -64,13 +95,14 @@ type env struct {
 // (an idea, its pursuit and a plan, on a store under <root>/.git/physa),
 // with the map of smallMap at the root, so a slice can be read: the
 // change flag is in the map's capability alpha, and docs in one the map does
-// not have. The state's clock stands still, so the watch timer never fires
-// by itself: a test fires it. With held, the supervisor's start waits in its
+// not have. The state's clock, which is the supervisor's too, stands still
+// until a test moves it, so the watch timer never fires by itself before:
+// a test fires it. With held, the supervisor's start waits in its
 // State function until the test closes hold or the state closes, so a test
 // can carry a start out by hand on another supervisor.
 func newEnv(t *testing.T, held bool, set func(*Options)) *env {
 	t.Helper()
-	e := &env{t: t, root: smallMap(t), dir: t.TempDir()}
+	e := &env{t: t, root: smallMap(t), dir: t.TempDir(), c: &clock{t: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)}}
 	e.store = filepath.Join(e.root, ".git", "physa")
 	if err := os.MkdirAll(e.store, 0o700); err != nil {
 		t.Fatal(err)
@@ -89,7 +121,7 @@ func newEnv(t *testing.T, held bool, set func(*Options)) *env {
 	}
 	t.Cleanup(func() { st.Close() })
 	e.db = st.DB()
-	e.o = Options{Env: []string{"PATH=" + os.Getenv("PATH"), "D=" + e.dir}, Grace: 100 * time.Millisecond}
+	e.o = Options{Env: []string{"PATH=" + os.Getenv("PATH"), "D=" + e.dir}, Grace: 100 * time.Millisecond, Now: e.c.Now}
 	if set != nil {
 		set(&e.o)
 	}
@@ -108,12 +140,12 @@ func newEnv(t *testing.T, held bool, set func(*Options)) *env {
 		return e.st, nil
 	}
 	e.sup = New(o)
-	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
-	so := state.Options{StoreDir: e.store, Now: func() time.Time { return now }}
+	so := state.Options{StoreDir: e.store, Now: e.c.Now}
 	so.Timers, so.Intents = e.sup.Kinds()
 	// A result or an outcome writes the gate's intent; with no forge, the
-	// gate decides the verdict and sends nothing.
+	// gate decides the verdict and sends nothing. An answer writes its file's.
 	so.Intents = append(so.Intents, stategate.Options(e.o.Env, nil)...)
+	so.Intents = append(so.Intents, answerfile.Kinds()...)
 	if e.st, err = state.Open(st, so); err != nil {
 		t.Fatal(err)
 	}
@@ -172,10 +204,11 @@ func (e *env) line(name, body string) string {
 }
 
 // start starts a run of the change with the three scripts as its bound
-// commands. Each start is counted in the file starts.
+// commands and the env's stall time. Each start is counted in the file
+// starts.
 func (e *env) start(change, start, result, stop string) staterun.Run {
 	e.t.Helper()
-	r, err := staterun.Start(bg, e.st, staterun.StartIn{Pursuit: "quiet", Change: change, Level: 2,
+	r, err := needsyou.Start(bg, e.st, staterun.StartIn{Pursuit: "quiet", Change: change, Level: 2, Stall: e.stall,
 		StartCmd:  e.line("start", `echo x >> "$D/starts"`+"\n"+start),
 		ResultCmd: e.line("result", result), StopCmd: e.line("stop", stop)})
 	if err != nil {
@@ -513,7 +546,7 @@ func TestDoEndedRunStartsNothing(t *testing.T) {
 	e := newEnv(t, true, nil)
 	r := e.start("flag", stay, "", "")
 	e.eventually("the start is registered", func() bool { return e.sup.holds(e.key(r.ID)) })
-	if _, err := staterun.SetState(bg, e.st, staterun.StateIn{Run: r.ID, State: staterun.StateError, Reason: "it crashed"}); err != nil {
+	if _, err := needsyou.SetState(bg, e.st, staterun.StateIn{Run: r.ID, State: staterun.StateError, Reason: "it crashed"}); err != nil {
 		t.Fatal(err)
 	}
 	close(e.hold)

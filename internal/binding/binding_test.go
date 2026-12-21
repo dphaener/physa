@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // write puts content in a binding file in a fresh directory and returns its
@@ -461,5 +462,45 @@ func TestLoadRunsNoCommand(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, "ran-"+name)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("after Load, ran-%s exists or cannot be checked (%v), want no command run", name, err)
 		}
+	}
+}
+
+func TestStallLoads(t *testing.T) {
+	t.Parallel()
+	const run = "[run]\nstart = \"s\"\nresult = \"r\"\n"
+	for content, want := range map[string]time.Duration{run: 0, run + "stall = \"45m\"\n": 45 * time.Minute, run + "stall = \"45s\"\n": 45 * time.Second} {
+		b, err := Load(write(t, content))
+		if err != nil || b.Run.Stall != want || b.Level() != 1 {
+			t.Errorf("Load(%q) = stall %v, level %d, error %v; want stall %v, level 1", content, b.Run.Stall, b.Level(), err, want)
+		}
+	}
+	got := problemsOf(t, run+"stall = \"1m\"\nstal = \"1m\"\n")
+	checkProblems(t, run, got, []want{{Unknown, "run.stal", 5}})
+}
+
+func TestStallProblems(t *testing.T) {
+	t.Parallel()
+	const run = "[run]\nstart = \"s\"\nresult = \"r\"\n"
+	cases := []struct {
+		name, value string
+		kind        Kind
+		says        string
+	}{
+		{"zero", `"0s"`, BadDuration, `"0s" is not a time above zero: write it like "30m"`},
+		{"negative", `"-5m"`, BadDuration, `"-5m" is not a time above zero`},
+		{"unreadable", `"soon"`, BadDuration, `"soon" is not a time: write it like "30m"`},
+		{"a number", `30`, WrongType, "a string"},
+	}
+	for _, tc := range cases {
+		content := run + "stall = " + tc.value + "\n"
+		got := problemsOf(t, content)
+		checkProblems(t, content, got, []want{{tc.kind, "run.stall", 4}})
+		if !strings.Contains(got[0].Detail, tc.says) {
+			t.Errorf("%s: detail %q does not hold %q", tc.name, got[0].Detail, tc.says)
+		}
+		if s := got[0].String(); !strings.HasPrefix(s, "line 4: run.stall") {
+			t.Errorf("%s: String() = %q, want it to start with the line and key", tc.name, s)
+		}
+		noGoTypes(t, content, got)
 	}
 }

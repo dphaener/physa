@@ -328,8 +328,25 @@ func TestAPICallRefusesPursuitsInASession(t *testing.T) {
 		"pursuit.start": "physa api call: A person must start this pursuit: physa is running inside a Claude Code session.\n",
 		"pursuit.stop":  "physa api call: A person must stop this pursuit: physa is running inside a Claude Code session.\n",
 		"pursuit.again": "physa api call: A person must answer for this change: physa is running inside a Claude Code session.\n",
+		"run.answer":    "physa api call: A person must answer this ask: physa is running inside a Claude Code session.\n",
 	} {
 		code, out, errs := te.run("api", "call", method, `{"repo":"/x","slug":"a","person":"p"}`)
+		if code != 2 || out != "" || errs != want {
+			t.Errorf("%s: code %d, stdout %q, stderr %q", method, code, out, errs)
+		}
+	}
+}
+
+// TestAPICallRefusesAPersonsMethodsInsideARun shows a run's own process, which
+// the engine gives PHYSA_RUN and strips of an agent's markers, cannot call a
+// method only a person may call, before any engine starts.
+func TestAPICallRefusesAPersonsMethodsInsideARun(t *testing.T) {
+	t.Parallel()
+	// idleDirEnv fails the test if anything tries to start an engine.
+	te := idleDirEnv(t, "PHYSA_RUN=7")
+	for _, method := range []string{"run.answer", "pursuit.start", "pursuit.stop", "pursuit.again"} {
+		code, out, errs := te.run("api", "call", method, `{"repo":"/x","ask":1,"answer":"yes"}`)
+		want := "physa api call: A run cannot act as a person: physa is running inside run 7; a person calls " + method + " from their own terminal.\n"
 		if code != 2 || out != "" || errs != want {
 			t.Errorf("%s: code %d, stdout %q, stderr %q", method, code, out, errs)
 		}

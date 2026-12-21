@@ -2,7 +2,8 @@
 // that binds Physa's harness contract to the team's own commands, and says
 // which level of the contract the repo meets: 0 with no binding, 1 with start
 // and result, 2 with asks as well. It keeps every command exactly as written
-// and never runs, parses or expands one. A binding that is not valid comes
+// and never runs, parses or expands one. Beside the commands, [run] stall is a
+// time, how long a run may make no progress, read as a Go duration. A binding that is not valid comes
 // back as an Error naming every missing, unknown or wrongly typed key, with
 // its line where the file has one.
 package binding
@@ -14,9 +15,16 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
 )
+
+// DefaultStall is the time a run may make no progress before it is stalled,
+// for a binding that sets none. 03 §7.2 and the engine decision
+// stalls-need-you say 15 minutes; plan revision 5 of engine-runs-work sets 30,
+// for the owner to check.
+const DefaultStall = 30 * time.Minute
 
 // Path is where a repo keeps its harness binding, relative to the repo's root.
 const Path = ".physa/harness.toml"
@@ -29,11 +37,15 @@ type Binding struct {
 }
 
 // Run holds the commands Physa calls to start a run, find where it ended up
-// and stop it.
+// and stop it, and how long one may make no progress.
 type Run struct {
 	Start  string
 	Result string
 	Stop   string
+	// Stall is the time a run may make no progress before it is stalled, from
+	// the key stall, a string like "30m". It is 0 when the file has none; the
+	// engine then uses DefaultStall. It is not a command.
+	Stall time.Duration
 }
 
 // Report holds the commands a harness reports through: its asks, its outcomes
@@ -140,7 +152,9 @@ func parse(data []byte) (Binding, []Problem, error) {
 		}
 		for key, value := range table {
 			command, ok := commands[key]
-			if !ok {
+			if name == "run" && key == "stall" {
+				stall(&b.Run, value, add, places[key])
+			} else if !ok {
 				add(Unknown, places[key], "", name, key)
 			} else if *command, ok = value.(string); !ok {
 				add(WrongType, places[key], "a string", name, key)
@@ -166,4 +180,23 @@ func parse(data []byte) (Binding, []Problem, error) {
 		problems = append(problems, Problem{Kind: Missing, Key: "run.result"})
 	}
 	return b, problems, nil
+}
+
+// stall reads the value of [run] stall into r: a string holding a Go duration
+// above zero. Anything else is a problem, added through add at the key's place.
+func stall(r *Run, value any, add func(Kind, place, string, ...string), at place) {
+	text, ok := value.(string)
+	if !ok {
+		add(WrongType, at, "a string", "run", "stall")
+		return
+	}
+	d, err := time.ParseDuration(text)
+	switch {
+	case err != nil:
+		add(BadDuration, at, fmt.Sprintf("%q is not a time: write it like \"30m\"", text), "run", "stall")
+	case d <= 0:
+		add(BadDuration, at, fmt.Sprintf("%q is not a time above zero: write it like \"30m\"", text), "run", "stall")
+	default:
+		r.Stall = d
+	}
 }

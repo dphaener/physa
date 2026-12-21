@@ -233,10 +233,10 @@ func event(tx *state.Tx, kind string, r Run, fields map[string]any) error {
 	return tx.Event(kind, "run", r.ID, "", data)
 }
 
-// ending says how an ended run ended, to follow "the run N": at its pull
+// Ending says how an ended run ended, to follow "the run N": at its pull
 // request, in error (with its reason when asked and there is one), or stopped
 // by whom.
-func ending(r Run, reason bool) string {
+func Ending(r Run, reason bool) string {
 	switch {
 	case r.State == StateStopped && r.EndReason != "":
 		return "was " + r.EndReason
@@ -329,7 +329,7 @@ func Result(ctx context.Context, s work.Submitter, in ResultIn) (Run, error) {
 			return err
 		}
 		if !r.Ended.IsZero() && (r.State == StateError || r.State == StateStopped) {
-			return refuse(ErrEnded, "the run %d %s; it takes no result: a retry is a new run", r.ID, ending(r, false))
+			return refuse(ErrEnded, "the run %d %s; it takes no result: a retry is a new run", r.ID, Ending(r, false))
 		}
 		if _, err := tx.Exec(`UPDATE runs SET branch = ?, commit_sha = ?, pr = ?, ended_at = coalesce(ended_at, ?) WHERE id = ?`,
 			in.Branch, sha, in.PR, stamp(tx.Now()), r.ID); err != nil {
@@ -368,7 +368,7 @@ func SetState(ctx context.Context, s work.Submitter, in StateIn) (Run, error) {
 			return err
 		}
 		if !r.Ended.IsZero() {
-			return refuse(ErrEnded, "the run %d %s; it takes no further state", r.ID, ending(r, false))
+			return refuse(ErrEnded, "the run %d %s; it takes no further state", r.ID, Ending(r, false))
 		}
 		var ended sql.NullString
 		if st == StateError {

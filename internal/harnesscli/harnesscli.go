@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -41,7 +42,7 @@ func Command(st proc.State) *cobra.Command {
 		}
 	}
 	checkCmd := command.Declare(command.New("check",
-		"Check the harness binding, .physa/harness.toml: say which level of the harness contract the repo meets and name every missing or unknown key. "+
+		"Check the harness binding, .physa/harness.toml: say which level of the harness contract the repo meets and name every missing or unknown key, and the stall time, [run] stall. "+
 			"It runs none of the bound commands.",
 		[]string{"physa harness check [--json]"}, job(&checkJSON)),
 		func(fs *pflag.FlagSet) { ideacli.JSON(fs, &checkJSON) })
@@ -73,8 +74,20 @@ func check(env *ideacli.Env, asJSON bool, stdout, stderr io.Writer) int {
 	}
 	v := output.For(stdout, env.Proc.LookupEnv)
 	v.Line(fmt.Sprintf("Level %d: %s", level, words[level]))
+	if level >= 1 {
+		v.Line(stallLine(b.Run.Stall))
+	}
 	v.Line("Level 3 is not yet supported.")
 	return 0
+}
+
+// stallLine says how long a run may make no progress, and whether that is the
+// default.
+func stallLine(set time.Duration) string {
+	if set == 0 {
+		return fmt.Sprintf("Stalled after %s without progress (the default).", binding.DefaultStall)
+	}
+	return fmt.Sprintf("Stalled after %s without progress.", set)
 }
 
 // words says what each level means.

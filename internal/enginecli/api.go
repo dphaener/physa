@@ -97,13 +97,18 @@ func (g group) apiDescribe(f *flags, args []string, stdout, stderr io.Writer) in
 }
 
 // apiCall calls a method with the params given, read from stdin for "-",
-// and prints the result as JSON.
+// and prints the result as JSON. A method only a person may call is refused
+// in an agent's session and inside a run (PHYSA_RUN set), whose environment
+// the engine strips of the agent's markers.
 func (g group) apiCall(_ *flags, args []string, stdout, stderr io.Writer) int {
 	if len(args) < 1 || len(args) > 2 {
 		return command.BadUsage
 	}
 	if agent, in := agentenv.Detect(g.getenv); in && workapi.PersonOnly(args[0]) {
 		return failed(stderr, "api call", errors.New(workapi.Refusal(args[0], agent)))
+	}
+	if g.getenv("PHYSA_RUN") != "" && workapi.PersonOnly(args[0]) {
+		return failed(stderr, "api call", errors.New("A run cannot act as a person: physa is running inside run "+g.getenv("PHYSA_RUN")+"; a person calls "+args[0]+" from their own terminal."))
 	}
 	params := []byte("{}")
 	if len(args) == 2 && args[1] == "-" {

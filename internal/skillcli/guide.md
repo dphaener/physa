@@ -61,7 +61,7 @@ Hooks add the rest. A person or you run `physa map hooks` once per clone, and af
 2. `physa pursuit work <pursuit>/<change>` says which change this session works on, so commits carry it. `physa pursuit work --current` prints the one this session already has.
 3. The change's acceptance is your contract. Make each check pass, including the failure case, and do nothing outside the change.
 
-Only a person pursues an idea (`physa pursue`), stops a pursuit (`physa pursuit stop`) or tells the loop to run a change again (`physa pursuit drive <pursuit> --again <change>`). All three are refused inside an agent's session. `physa pursuit drive <pursuit>` turns the engine's loop on for a pursuit, so it starts each change's run as the change's turn comes. When the work calls for one of them, ask the person.
+Only a person pursues an idea (`physa pursue`), stops a pursuit (`physa pursuit stop`), tells the loop to run a change again (`physa pursuit drive <pursuit> --again <change>`) or answers a run's ask (`physa run answer <ask> <text>`). All four are refused inside an agent's session. `physa needs-you` lists what waits on a person, and you may read it. `physa pursuit drive <pursuit>` turns the engine's loop on for a pursuit, so it starts each change's run as the change's turn comes. When the work calls for one of them, ask the person.
 
 If you must choose something to keep going and cannot wait for an answer, make the choice, say why, and leave it as a call for the person to check.
 

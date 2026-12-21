@@ -15,7 +15,9 @@ import (
 	"github.com/dphaener/physa/internal/forge"
 	"github.com/dphaener/physa/internal/state"
 	"github.com/dphaener/physa/internal/state/drive"
+	"github.com/dphaener/physa/internal/state/needsyou"
 	staterun "github.com/dphaener/physa/internal/state/run"
+	"github.com/dphaener/physa/internal/workapi/runout"
 )
 
 // EngineIn is what Engine builds an engine's methods and state options from.
@@ -52,7 +54,7 @@ type EngineIn struct {
 // as run.start does; closeRuns ends every run process the supervisor holds and
 // is called once the engine has returned.
 func Engine(in EngineIn) (build func(get func(ctx context.Context, repo string) (*state.State, error)) []api.Method, opts state.Options, closeRuns func()) {
-	sup := runs.New(runs.Options{Env: in.Env, Grace: in.Grace, ResultTimeout: in.ResultTimeout, StopTimeout: in.StopTimeout})
+	sup := runs.New(runs.Options{Env: in.Env, Grace: in.Grace, ResultTimeout: in.ResultTimeout, StopTimeout: in.StopTimeout, Now: in.State.Now})
 	timers, intents := sup.Kinds()
 	loopTimers, loopIntents := drive.Kinds(drive.Options{Env: in.Env, NewForge: in.Forge, Bind: bind, Live: sup.Live,
 		Slots: func() int { return slots.Count(in.Dir) }, Every: in.DriveEvery, ForgeEvery: in.DriveForgeEvery})
@@ -110,7 +112,8 @@ func bind(root string) (staterun.StartIn, error) {
 	if b.Level() == 0 {
 		return staterun.StartIn{}, &api.Error{Code: api.CodeBadRequest, Message: "the repo has no harness binding: " + binding.Path + " needs a start and a result command to start a run"}
 	}
-	return staterun.StartIn{Level: b.Level(), StartCmd: b.Run.Start, ResultCmd: b.Run.Result, StopCmd: b.Run.Stop}, nil
+	return staterun.StartIn{Level: b.Level(), StartCmd: b.Run.Start, ResultCmd: b.Run.Result, StopCmd: b.Run.Stop,
+		Stall: b.Run.Stall}, nil
 }
 
 // startStopMethods are run.start and run.stop, which start a run's process
@@ -139,8 +142,8 @@ func startStopMethods(g getter, name func(context.Context, string) string, sup *
 					return run.Out{}, err
 				}
 				start.Pursuit, start.Change = in.Pursuit, in.Change
-				r, err := staterun.Start(ctx, st, start)
-				return runOut(r), refused(err)
+				r, err := needsyou.Start(ctx, st, start)
+				return runout.Run(r), refused(err)
 			}),
 		api.Define("run.stop", "Stops a run: the engine ends its process and the run ends in the state stopped, saying who stopped it.",
 			[]string{"stopped is set only by the engine, here; run.state refuses it. The end reason is \"stopped by <by>\"; left out, by is the person's name, and when none can be had it replies bad_request.",
@@ -164,7 +167,7 @@ func startStopMethods(g getter, name func(context.Context, string) string, sup *
 				}
 				b, _ := binding.Load(filepath.Join(root, binding.Path)) // a missing or broken binding has no stop line
 				r, err := sup.Stop(ctx, st, runs.StopIn{Run: in.Run, By: by, Store: store, Root: root, StopCmd: b.Run.Stop})
-				return runOut(r), refused(err)
+				return runout.Run(r), refused(err)
 			}),
 	}
 }

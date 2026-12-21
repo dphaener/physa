@@ -186,3 +186,60 @@ func TestCheckRunsNoBoundCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckPrintsTheStallTime(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, file, line string
+	}{
+		{"set", level1 + "stall = \"45m\"\n", "Stalled after 45m0s without progress.\n"},
+		{"the default", level1, "Stalled after 30m0s without progress (the default).\n"},
+		{"no binding", "", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			code, stdout, stderr := run(t, repoWith(t, tc.file))
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit %d, stderr %q; want 0 and nothing", code, stderr)
+			}
+			lines := strings.Split(strings.TrimSpace(stdout), "\n")
+			if tc.line == "" {
+				if strings.Contains(stdout, "Stalled") {
+					t.Errorf("stdout %q names a stall time at level 0", stdout)
+				}
+			} else if len(lines) < 2 || lines[1]+"\n" != tc.line {
+				t.Errorf("stdout %q, want its second line %q", stdout, tc.line)
+			}
+		})
+	}
+}
+
+func TestCheckNamesABadStall(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{`"0s"`, `"soon"`, `30`} {
+		code, stdout, stderr := run(t, repoWith(t, level1+"stall = "+value+"\n"))
+		if code != 1 || stdout != "" || !strings.Contains(stderr, "line 4: run.stall") {
+			t.Errorf("stall = %s: exit %d, stdout %q, stderr %q; want 1, nothing and a line naming run.stall", value, code, stdout, stderr)
+		}
+	}
+	_, _, stderr := run(t, repoWith(t, level1+"stall = \"0s\"\n"))
+	if !strings.Contains(stderr, "not a time above zero") {
+		t.Errorf("stderr %q does not say the time is not above zero", stderr)
+	}
+}
+
+func TestCheckJSONKeepsItsShape(t *testing.T) {
+	t.Parallel()
+	code, stdout, stderr := run(t, repoWith(t, level1+"stall = \"45m\"\n"), "check", "--json")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit %d, stderr %q; want 0 and nothing", code, stderr)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("stdout %q is not JSON: %v", stdout, err)
+	}
+	if len(got) != 2 || string(got["level"]) != "1" || string(got["missing"]) != "[]" {
+		t.Errorf("JSON %q, want exactly level 1 and missing []", stdout)
+	}
+}

@@ -250,7 +250,7 @@ func TestShowKeepsHarnessTextOnOneLine(t *testing.T) {
 	text := te.showText(id)
 	at := func(s string) string { return ideacli.When(s) }
 	wantLines(t, text,
-		`  `+at(out.Asks[0].At)+`  Should quiet hide warnings?\n\nStill lacks\n  nothing`,
+		`  `+at(out.Asks[0].At)+`  Should quiet hide warnings?\n\nStill lacks\n  nothing  unanswered`,
 		`  `+at(out.Calls[0].At)+`  hide\nthem  reason: the flag says quiet\r\n  2  passed   quiet prints nothing`,
 		`  `+at(out.Findings[0].At)+`  re\nview  warn\x1b[31ming  Not documented.\n\nOutcomes\n  item 2 passed  said by the harness`,
 		`  `+at(out.Outcomes[0].At)+`  item 2  passed  commit `+shaA+`  vouched by c\ti\nStill lacks`,
@@ -266,7 +266,8 @@ func TestShowKeepsHarnessTextOnOneLine(t *testing.T) {
 
 // TestShowHoldsNoReportID seeds reports on another run first, so the shown
 // run's report ids are not 1, and wants the text to be exactly the run, its
-// items, its reports and what it lacks, with no id but the run's.
+// items, its reports and what it lacks, with no id but the run's. The run's
+// open ask keeps it blocked.
 func TestShowHoldsNoReportID(t *testing.T) {
 	te := newTest(t)
 	other := te.newRun()
@@ -293,7 +294,7 @@ pursuit        try-a-quiet-mode
 change         quiet-flag
 plan revision  1
 level          1
-last state     working
+last state     blocked
 over           no
 started        %s
 
@@ -306,7 +307,7 @@ Outcomes
   %s  item 1  passed  commit %s  vouched by ci
 
 Asks
-  %s  Hide warnings?
+  %s  Hide warnings?  unanswered
 
 Calls
   %s  hide them  reason: quiet

@@ -4,8 +4,10 @@ package workapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +25,7 @@ import (
 	"github.com/dphaener/physa/internal/state"
 	stateevidence "github.com/dphaener/physa/internal/state/evidence"
 	"github.com/dphaener/physa/internal/state/gate"
+	"github.com/dphaener/physa/internal/state/needsyou/answerfile"
 	staterun "github.com/dphaener/physa/internal/state/run"
 	"github.com/dphaener/physa/internal/store"
 )
@@ -89,7 +92,7 @@ func startEnv(t *testing.T, ff forge.Forge, build func(genv []string, base state
 	// git's settings are kept in the temporary directory too.
 	genv := append(slices.Clip(os.Environ()), "XDG_CONFIG_HOME="+filepath.Join(tmp, "config"))
 	timers, intents := stateevidence.Options(genv, func(string) forge.Forge { return ff })
-	intents = append(intents, gate.Options(genv, func(string) forge.Forge { return ff })...)
+	intents = slices.Concat(intents, gate.Options(genv, func(string) forge.Forge { return ff }), answerfile.Kinds())
 	repo := filepath.Join(tmp, "repo")
 	mk := exec.Command("git", "init", "-q", repo)
 	mk.Env = genv
@@ -262,7 +265,8 @@ func TestBadRequests(t *testing.T) {
 func TestDescribeShowsEachMethod(t *testing.T) {
 	e := newEnv(t)
 	for _, m := range []string{"idea.add", "idea.list", "idea.show", "pursuit.start", "pursuit.list", "pursuit.show", "pursuit.stop", "plan.set", "plan.show", "pursuit.work", "pursuit.spend", "evidence.list",
-		"run.create", "run.start", "run.stop", "run.result", "run.state", "run.outcome", "run.ask", "run.call", "run.finding", "run.show", "pursuit.drive", "pursuit.again"} {
+		"run.create", "run.start", "run.stop", "run.result", "run.state", "run.outcome", "run.ask", "run.call", "run.finding", "run.show", "pursuit.drive", "pursuit.again",
+		"run.answer", "needs_you.list"} {
 		var d api.Description
 		if err := e.c.Call(context.Background(), "api.describe", api.DescribeInput{Name: m}, &d); err != nil {
 			t.Fatalf("describe %s: %v", m, err)
@@ -278,15 +282,16 @@ func TestDescribeShowsEachMethod(t *testing.T) {
 	if err := e.c.Call(context.Background(), "api.list", nil, &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list) < 24+2 {
+	if len(list) < 26+2 {
 		t.Errorf("api.list has %d methods", len(list))
 	}
 }
 
 func TestPersonOnly(t *testing.T) {
 	t.Parallel()
-	for m, want := range map[string]bool{"pursuit.start": true, "pursuit.stop": true, "pursuit.again": true, "pursuit.drive": false, "pursuit.list": false, "idea.add": false, "plan.set": false,
-		"run.create": false, "run.start": false, "run.stop": false, "run.result": false, "run.state": false, "run.outcome": false, "run.ask": false, "run.call": false, "run.finding": false, "run.show": false} {
+	for m, want := range map[string]bool{"pursuit.start": true, "pursuit.stop": true, "pursuit.again": true, "run.answer": true, "pursuit.drive": false, "pursuit.list": false, "idea.add": false, "plan.set": false,
+		"run.create": false, "run.start": false, "run.stop": false, "run.result": false, "run.state": false, "run.outcome": false, "run.ask": false, "run.call": false, "run.finding": false, "run.show": false,
+		"needs_you.list": false} {
 		if PersonOnly(m) != want {
 			t.Errorf("PersonOnly(%s) = %v", m, !want)
 		}
@@ -298,6 +303,9 @@ func TestPersonOnly(t *testing.T) {
 		t.Errorf("Refusal = %q", got)
 	}
 	if got := Refusal("pursuit.again", "Claude Code"); got != "A person must answer for this change: physa is running inside a Claude Code session." {
+		t.Errorf("Refusal = %q", got)
+	}
+	if got := Refusal("run.answer", "Claude Code"); got != "A person must answer this ask: physa is running inside a Claude Code session." {
 		t.Errorf("Refusal = %q", got)
 	}
 }
@@ -511,8 +519,8 @@ func TestProductionRegistersThePoll(t *testing.T) {
 	if got := strings.Join(timers, " "); !strings.Contains(got, stateevidence.PollKind) || !strings.Contains(got, stateevidence.ExpireKind) {
 		t.Errorf("timers = %v", timers)
 	}
-	if got := strings.Join(intents, " "); got != stateevidence.PollKind+" "+staterun.GateKind+" "+gate.StatusKind {
-		t.Errorf("intents = %v, want the poll, the gate and its status", intents)
+	if got := strings.Join(intents, " "); got != stateevidence.PollKind+" "+staterun.GateKind+" "+gate.StatusKind+" "+answerfile.Kind || answerfile.Kind != "run.answer" {
+		t.Errorf("intents = %v, want the poll, the gate, its status and the answer's file", intents)
 	}
 }
 
@@ -663,4 +671,168 @@ func TestRunMethodsHappyPath(t *testing.T) {
 		t.Fatalf("run.finding = %+v", rep)
 	}
 	e.badRequest("run.state", map[string]any{"run": r.ID, "state": "done"}, "ended at its pull request")
+}
+
+// readStore opens the repo's store through a read-only handle on its file,
+// which the running engine allows (WAL), closed when the test ends.
+func (e *env) readStore() *sql.DB {
+	e.t.Helper()
+	dir, err := repos.StoreDir(e.repo, e.env)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	db, err := store.OpenReadOnly(context.Background(), filepath.Join(dir, "physa.db"))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(func() { db.Close() })
+	return db
+}
+
+// count runs a count query on the store.
+func (e *env) count(q string, args ...any) int {
+	e.t.Helper()
+	var n int
+	if err := e.readStore().QueryRow(q, args...).Scan(&n); err != nil {
+		e.t.Fatalf("%s: %v", q, err)
+	}
+	return n
+}
+
+// needs reads needs_you.list and returns the items of kind for run.
+func (e *env) needs(kind string, run int64) []client.NeedsYouItem {
+	e.t.Helper()
+	var out client.NeedsYouOut
+	e.must("needs_you.list", nil, &out)
+	var its []client.NeedsYouItem
+	for _, it := range out.Items {
+		if it.Kind == kind && it.Run == run {
+			its = append(its, it)
+		}
+	}
+	return its
+}
+
+func (e *env) ask(id int64, question string) run.ReportOut {
+	e.t.Helper()
+	var out run.ReportOut
+	e.must("run.ask", map[string]any{"run": id, "question": question}, &out)
+	return out
+}
+
+func TestRunAskWaitsInNeedsYouAndIsAnswered(t *testing.T) {
+	e, r := runEnv(t)
+	var raw json.RawMessage
+	e.must("needs_you.list", nil, &raw)
+	if string(raw) != `{"items":[]}` {
+		t.Fatalf("needs_you.list with nothing open = %s", raw)
+	}
+	asked := e.ask(r.ID, "Hide warnings?")
+	if !asked.Waits || asked.ID == 0 {
+		t.Fatalf("run.ask on a run that has not ended = %+v, want it to wait", asked)
+	}
+	if s := e.show(r.ID); s.Run.State != "blocked" || len(s.Asks) != 1 || s.Asks[0].Answer != "" || s.Asks[0].AnsweredBy != "" || s.Asks[0].AnsweredAt != "" {
+		t.Fatalf("run.show after the ask = %+v", s)
+	}
+	e.must("run.call", map[string]any{"run": r.ID, "choice": "yes", "reason": "the name says quiet"}, nil)
+	asks, calls := e.needs("ask", r.ID), e.needs("call", r.ID)
+	if len(asks) != 1 || len(calls) != 1 {
+		t.Fatalf("needs_you.list: asks %+v, calls %+v", asks, calls)
+	}
+	if a := asks[0]; a.Person != "ann" || a.Pursuit != "try-a-quiet-mode" || a.Change != "first-step" || a.Ask != asked.ID || a.Text != "Hide warnings?" ||
+		a.HowTo != fmt.Sprintf("physa run answer %d <text>", asked.ID) || a.MadeBy != "" || a.At == "" {
+		t.Errorf("the ask's item = %+v", a)
+	}
+	if c := calls[0]; c.Person != "ann" || c.Change != "first-step" || c.Text != "yes: the name says quiet" || c.Ask != 0 || c.HowTo != "" ||
+		c.MadeBy != fmt.Sprintf("the harness of run %d, on behalf of ann", r.ID) {
+		t.Errorf("the call's item = %+v", c)
+	}
+	e.badRequest("run.answer", map[string]any{"ask": asked.ID, "answer": "Yes."}, "no person could be named")
+	e.badRequest("run.answer", map[string]any{"ask": asked.ID, "answer": " ", "by": "ann"}, "no text")
+	e.badRequest("run.answer", map[string]any{"ask": 999, "answer": "Yes.", "by": "ann"}, "999")
+	var ans run.AnswerOut
+	e.must("run.answer", map[string]any{"ask": asked.ID, "answer": "Yes, hide them.", "by": "ann"}, &ans)
+	if ans.Run != r.ID || ans.Ask != asked.ID || ans.Answer != "Yes, hide them." || ans.AnsweredBy != "ann" || !strings.HasSuffix(ans.AnsweredAt, "Z") || ans.State != "working" {
+		t.Fatalf("run.answer = %+v", ans)
+	}
+	if s := e.show(r.ID); s.Run.State != "working" || s.Asks[0].Answer != "Yes, hide them." || s.Asks[0].AnsweredBy != "ann" || s.Asks[0].AnsweredAt != ans.AnsweredAt {
+		t.Fatalf("run.show after the answer = %+v", s)
+	}
+	if n := e.count(`SELECT count(*) FROM run_asks WHERE id = ? AND answer = 'Yes, hide them.' AND answered_by = 'ann' AND answered_at = ?`, asked.ID, ans.AnsweredAt); n != 1 {
+		t.Errorf("the stored ask has no answer with who and when")
+	}
+	if n := e.count(`SELECT count(*) FROM events WHERE kind = 'run.answered' AND person = 'ann'`); n != 1 {
+		t.Errorf("%d run.answered events, want 1", n)
+	}
+	if asks, calls := e.needs("ask", r.ID), e.needs("call", r.ID); len(asks) != 0 || len(calls) != 1 {
+		t.Errorf("needs_you.list after the answer: asks %+v, calls %+v; want the call only", asks, calls)
+	}
+	e.badRequest("run.answer", map[string]any{"ask": asked.ID, "answer": "No.", "by": "bo"}, "already answered by ann at "+ans.AnsweredAt)
+	if n := e.count(`SELECT count(*) FROM run_asks WHERE answered_by = 'bo' OR answer = 'No.'`); n != 0 {
+		t.Errorf("a second answer was stored")
+	}
+}
+
+// TestRunAnswerForAnEndedRunIsBadRequest answers asks of a stopped run and of
+// one ended in error: each is refused naming how the run ended, and the ask
+// stays unanswered in the store.
+func TestRunAnswerForAnEndedRunIsBadRequest(t *testing.T) {
+	e, r := runEnv(t)
+	stopped := e.ask(r.ID, "Hide warnings?")
+	e.must("run.stop", map[string]any{"run": r.ID, "by": "bo"}, nil)
+	var failed run.Out
+	e.must("run.create", map[string]any{"pursuit": "try-a-quiet-mode", "change": "second-step", "level": 1}, &failed)
+	errored := e.ask(failed.ID, "Which flag name?")
+	e.must("run.state", map[string]any{"run": failed.ID, "state": "error", "reason": "it crashed"}, nil)
+	for ask, want := range map[int64]string{
+		stopped.ID: fmt.Sprintf("the run %d was stopped by bo; its ask %d can no longer be answered", r.ID, stopped.ID),
+		errored.ID: fmt.Sprintf("the run %d has ended in error: it crashed; its ask %d can no longer be answered", failed.ID, errored.ID),
+	} {
+		err := e.call("run.answer", map[string]any{"ask": ask, "answer": "Yes.", "by": "ann"}, nil)
+		var ae *api.Error
+		if !errors.As(err, &ae) || ae.Code != api.CodeBadRequest || ae.Message != want {
+			t.Errorf("answering ask %d: err = %v, want bad_request %q", ask, err, want)
+		} else {
+			t.Logf("answering ask %d: bad_request: %s", ask, ae.Message)
+		}
+	}
+	if n := e.count(`SELECT count(*) FROM run_asks WHERE answer IS NOT NULL OR answered_by IS NOT NULL OR answered_at IS NOT NULL`); n != 0 {
+		t.Errorf("%d asks carry an answer, want none", n)
+	}
+	if n := e.count(`SELECT count(*) FROM run_asks WHERE answer IS NULL`); n != 2 {
+		t.Errorf("%d unanswered asks in the store, want 2", n)
+	}
+	t.Logf("both asks are still unanswered in the store")
+	if n := e.count(`SELECT count(*) FROM events WHERE kind = 'run.answered'`); n != 0 {
+		t.Errorf("%d run.answered events, want none", n)
+	}
+	if n := e.count(`SELECT count(*) FROM needs_you WHERE kind = 'ask' AND done_at IS NULL`); n != 0 {
+		t.Errorf("%d ask items still open after their runs ended", n)
+	}
+}
+
+// TestRunStateErrorAddsOneItemAndStopNone ends one run in error and stops
+// another: the error is one item in Needs you, the stop none, and a later run
+// of the change ends the error item.
+func TestRunStateErrorAddsOneItemAndStopNone(t *testing.T) {
+	e, r := runEnv(t)
+	e.must("run.state", map[string]any{"run": r.ID, "state": "error", "reason": "it crashed"}, nil)
+	e.badRequest("run.state", map[string]any{"run": r.ID, "state": "error", "reason": "again"}, "ended in error")
+	errs := e.needs("error", r.ID)
+	if len(errs) != 1 || errs[0].Change != "first-step" || !strings.Contains(errs[0].Text, "ended in error: it crashed") {
+		t.Fatalf("error items of run %d = %+v, want one", r.ID, errs)
+	}
+	var other run.Out
+	e.must("run.create", map[string]any{"pursuit": "try-a-quiet-mode", "change": "second-step", "level": 1}, &other)
+	e.must("run.stop", map[string]any{"run": other.ID, "by": "ann"}, nil)
+	if n := e.count(`SELECT count(*) FROM needs_you WHERE run_id = ?`, other.ID); n != 0 {
+		t.Errorf("the stopped run has %d Needs you items, want none", n)
+	}
+	if n := e.count(`SELECT count(*) FROM needs_you WHERE run_id = ? AND kind = 'error'`, r.ID); n != 1 {
+		t.Errorf("run %d has %d error items, want 1", r.ID, n)
+	}
+	e.must("run.create", map[string]any{"pursuit": "try-a-quiet-mode", "change": "first-step", "level": 1}, nil)
+	if errs := e.needs("error", r.ID); len(errs) != 0 {
+		t.Errorf("a later run of the change left the error item open: %+v", errs)
+	}
 }

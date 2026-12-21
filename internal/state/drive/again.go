@@ -18,9 +18,10 @@ type AgainIn struct {
 }
 
 // Again records a person's answer that a held change may be run again, as one
-// command: it ends the change's open abandoned items with who answered,
-// stamps the change with now and the number of its newest run, so only a run
-// after the answer counts as new, and appends the event change.again. It
+// command: it ends the change's open abandoned and error items with who
+// answered (an open ask stays open: it takes an answer of its own), stamps
+// the change with now and the number of its newest run, so only a run after
+// the answer counts as new, and appends the event change.again. It
 // starts nothing itself: the next look does. An empty By, an unknown pursuit,
 // a change not in the plan, a pursuit that is not driven and a change that is
 // not waiting on a person (it has no unanswered abandoned item, and its
@@ -55,7 +56,7 @@ func Again(ctx context.Context, s work.Submitter, in AgainIn) (Status, error) {
 			return refuse(ErrNotWaiting, "the change %q is not waiting on a person", pu.slug+"/"+in.Change)
 		}
 		at := stamp(tx.Now())
-		if _, err := tx.Exec(`UPDATE needs_you SET done_at = ?, done_by = ? WHERE change_id = ? AND kind = 'abandoned' AND done_at IS NULL`,
+		if _, err := tx.Exec(`UPDATE needs_you SET done_at = ?, done_by = ? WHERE change_id = ? AND kind IN ('abandoned', 'error') AND done_at IS NULL`,
 			at, by, changeID); err != nil {
 			return err
 		}

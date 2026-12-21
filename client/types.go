@@ -220,9 +220,33 @@ type ProgressOut struct {
 
 // NeedOut is an open Needs you item.
 type NeedOut struct {
-	Kind string `json:"kind" desc:"appetite, breaker or abandoned (a run's PR was closed without merging)."`
+	Kind string `json:"kind" desc:"appetite, breaker, abandoned (a run's PR was closed without merging), ask (a run waits for a person's answer), stall (a run made no progress past its stall time) or error (a run ended in error)."`
 	Text string `json:"text" desc:"What the person needs to know."`
 	At   string `json:"at" desc:"When it was raised, RFC 3339 in UTC."`
+}
+
+// NeedsYouIn is needs_you.list's input.
+type NeedsYouIn struct {
+	Repo string `json:"repo" desc:"The repo, as an absolute path to it or to a directory inside it."`
+}
+
+// NeedsYouOut is everything open in Needs you in one repo's store.
+type NeedsYouOut struct {
+	Items []NeedsYouItem `json:"items" desc:"Every open item, newest first; [] when nothing needs anyone."`
+}
+
+// NeedsYouItem is one thing open in Needs you.
+type NeedsYouItem struct {
+	Kind    string `json:"kind" desc:"ask, stall, error, abandoned, appetite or breaker; or call, a call a run made on a person's behalf, listed while its run has not ended."`
+	Person  string `json:"person" desc:"The person it waits on; for a call, the person it was made on behalf of."`
+	Pursuit string `json:"pursuit" desc:"The pursuit's slug."`
+	Change  string `json:"change,omitempty" desc:"The planned change; left out when the item names none."`
+	Run     int64  `json:"run,omitempty" desc:"The run's id; left out when the item names none."`
+	Ask     int64  `json:"ask,omitempty" desc:"The ask's id, on an ask; the one run.answer takes."`
+	Text    string `json:"text" desc:"What the person needs to know: the ask, the call and its reason, or what happened to the run."`
+	MadeBy  string `json:"made_by,omitempty" desc:"Who made a call: the harness of the run, on behalf of the person; only on a call."`
+	HowTo   string `json:"how_to,omitempty" desc:"The command that answers an ask or stops a stalled run; left out for the rest."`
+	At      string `json:"at" desc:"When it was raised, RFC 3339 in UTC."`
 }
 
 // EvidenceIn is evidence.list's input.

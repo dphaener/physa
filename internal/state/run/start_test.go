@@ -10,9 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dphaener/physa/internal/plan"
 	"github.com/dphaener/physa/internal/state"
-	stateplan "github.com/dphaener/physa/internal/state/plan"
 )
 
 // startKinds registers the run's two kinds as a test needs them: the start
@@ -312,24 +310,51 @@ func TestLostOnAnEndedRunChangesNothing(t *testing.T) {
 	}
 }
 
-func TestSpecIsTheRecordedRevision(t *testing.T) {
+func TestStartPayloadCarriesTheStallTime(t *testing.T) {
 	e := newEnv(t)
-	r := e.threeItems()
+	in := startIn
+	in.Stall = 45 * time.Minute
 	e.c.tick()
-	p := plan.Plan{Changes: []plan.Change{{Name: "flag", Capability: "ideas", What: "Do flag, reworded.", Acceptance: []string{"it works now"}, MustNot: []string{"break docs"}}}}
-	if _, err := stateplan.Set(bg, e.s, stateplan.SetIn{Pursuit: "quiet", Reason: "reworded", Person: "ana", Plan: p}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := Spec(bg, e.s, r.ID)
+	r, err := Start(bg, e.s, in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := plan.Change{Name: "flag", Capability: "ideas", What: "Do flag.", Acceptance: []string{"it works", "failure case: it refuses", "it is documented"}}
-	if got.Run != r || fmt.Sprintf("%+v", got.Change) != fmt.Sprintf("%+v", want) {
-		t.Fatalf("spec = %+v, want run %+v and the recorded %+v", got, r, want)
+	for _, q := range []string{`SELECT payload FROM intents WHERE kind = ?`, `SELECT payload FROM timers WHERE kind = ?`} {
+		kind := StartKind
+		if strings.Contains(q, "timers") {
+			kind = WatchKind
+		}
+		var body string
+		if err := e.st.DB().QueryRow(q, kind).Scan(&body); err != nil {
+			t.Fatal(err)
+		}
+		var got StartPayload
+		if err := json.Unmarshal([]byte(body), &got); err != nil || got.Run != r.ID || got.Stall != 45*time.Minute {
+			t.Fatalf("%s payload = %s (%v), want run %d with a stall of 45m", kind, body, err, r.ID)
+		}
 	}
-	if _, err := Spec(bg, e.s, 999); !errors.Is(err, ErrUnknownRun) {
-		t.Fatalf("spec of an unknown run = %v, want %v", err, ErrUnknownRun)
+}
+
+func TestStartPayloadWithoutStallReadsZero(t *testing.T) {
+	e := newEnv(t)
+	r := e.start() // startIn has no stall time: the default
+	var body string
+	if err := e.st.DB().QueryRow(`SELECT payload FROM intents WHERE kind = ?`, StartKind).Scan(&body); err != nil {
+		t.Fatal(err)
 	}
-	t.Logf("spec of run %d at revision %d: %+v", r.ID, r.PlanRevision, got.Change)
+	if strings.Contains(body, `"stall"`) {
+		t.Fatalf("payload = %s, want no stall key for the default", body)
+	}
+	// A payload stored before the stall time existed, as an older engine wrote it.
+	old := fmt.Sprintf(`{"run":%d,"store":%q,"root":"/r","pursuit":"quiet","change":"flag","start":"s","result":"r","stop":"x"}`, r.ID, e.dir)
+	for what, b := range map[string]string{"stored": body, "older": old} {
+		var got StartPayload
+		if err := json.Unmarshal([]byte(b), &got); err != nil {
+			t.Fatalf("%s payload %s: %v", what, b, err)
+		}
+		if got.Stall != 0 || got.Run != r.ID {
+			t.Fatalf("%s payload %s reads %+v, want run %d with a stall of 0, the default", what, b, got, r.ID)
+		}
+		t.Logf("%s payload %s reads a stall of %v (0 is the default)", what, b, got.Stall)
+	}
 }

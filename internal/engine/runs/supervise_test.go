@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dphaener/physa/internal/state/needsyou"
 	staterun "github.com/dphaener/physa/internal/state/run"
 )
 
@@ -246,7 +247,7 @@ func TestStopOfAnEndedRunIsRefused(t *testing.T) {
 	if _, err := e.sup.Stop(bg, e.st, StopIn{Run: r.ID, By: " ", Store: e.store, Root: e.root, StopCmd: line}); !errors.Is(err, staterun.ErrMissing) {
 		t.Fatalf("a stop naming nobody: %v, want it refused", err)
 	}
-	if _, err := staterun.SetState(bg, e.st, staterun.StateIn{Run: r.ID, State: staterun.StateError, Reason: "it crashed"}); err != nil {
+	if _, err := needsyou.SetState(bg, e.st, staterun.StateIn{Run: r.ID, State: staterun.StateError, Reason: "it crashed"}); err != nil {
 		t.Fatal(err)
 	}
 	_, err = e.stop(bg, r.ID, line)

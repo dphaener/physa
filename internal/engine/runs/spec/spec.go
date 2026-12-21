@@ -1,7 +1,8 @@
 // Package spec writes a run's spec file: the pursuit, the change and the
 // text of the map's slice for the change's capability, which the run's
-// process reads to know what to build. It writes that one file and nothing
-// else.
+// process reads to know what to build. It also reads the run's change from
+// the store's state, as the plan revision the run recorded has it, writing
+// nothing there. It writes that one file and nothing else.
 package spec
 
 import (
@@ -14,7 +15,37 @@ import (
 
 	"github.com/dphaener/physa/internal/mapslice"
 	"github.com/dphaener/physa/internal/plan"
+	"github.com/dphaener/physa/internal/state"
+	staterun "github.com/dphaener/physa/internal/state/run"
+	"github.com/dphaener/physa/internal/state/work"
 )
+
+// Run is a run and its change as the plan revision the run recorded has it:
+// what the run's spec file is written from.
+type Run struct {
+	Run    staterun.Run
+	Change plan.Change
+}
+
+// Of returns the run and its change from the plan revision the run
+// recorded, never the current one. An unknown run is refused; a revision or
+// change that can't be found is an error.
+func Of(ctx context.Context, s work.Submitter, id int64) (Run, error) {
+	var out Run
+	err := s.Submit(ctx, func(tx *state.Tx) error {
+		r, err := staterun.Lookup(tx, id)
+		if err != nil {
+			return err
+		}
+		c, err := staterun.Recorded(tx, r)
+		out = Run{Run: r, Change: c}
+		return err
+	})
+	if err != nil {
+		return Run{}, err
+	}
+	return out, nil
+}
 
 // In is what a run's spec file says: the pursuit, the change and the text of
 // the map's slice for the change's capability.

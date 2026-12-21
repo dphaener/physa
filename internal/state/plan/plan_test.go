@@ -719,3 +719,124 @@ func TestRevisionChanges(t *testing.T) {
 		}
 	}
 }
+
+// ids are a pursuit's and its planned change's row ids.
+func (e *env) ids(pursuit, change string) (pu, ch int64) {
+	e.t.Helper()
+	if err := e.st.DB().QueryRow(`SELECT p.id, c.id FROM pursuits p JOIN changes c ON c.pursuit_id = p.id WHERE p.slug = ? AND c.name = ?`,
+		pursuit, change).Scan(&pu, &ch); err != nil {
+		e.t.Fatal(err)
+	}
+	return pu, ch
+}
+
+// run adds a run of the change by SQL, as internal/state/run would store
+// one, ended when ended is set, and returns its id.
+func (e *env) run(pursuit, change string, ended bool) int64 {
+	e.t.Helper()
+	pu, ch := e.ids(pursuit, change)
+	at := e.c.Now().Format(time.RFC3339)
+	var end any
+	if ended {
+		end = at
+	}
+	res, err := e.st.DB().Exec(`INSERT INTO runs (pursuit_id, change_id, plan_revision, level, state, started_at, ended_at) VALUES (?, ?, 1, 2, 'working', ?, ?)`,
+		pu, ch, at, end)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
+// item adds a Needs you item of the run's change by SQL, as
+// internal/state/needsyou would store one; by names who ended it, "-" for an
+// open item and "" for one ended with nobody named.
+func (e *env) item(kind string, run int64, by string) {
+	e.t.Helper()
+	at := e.c.Now().Format(time.RFC3339)
+	var done, doneBy any
+	if by != "-" {
+		done = at
+	}
+	if by != "-" && by != "" {
+		doneBy = by
+	}
+	if _, err := e.st.DB().Exec(`INSERT INTO needs_you (person, kind, pursuit_id, change_id, run_id, text, created_at, done_at, done_by)
+		SELECT 'ana', ?, pursuit_id, change_id, id, ?, ?, ?, ? FROM runs WHERE id = ?`, kind, kind+" of run "+strconv.FormatInt(run, 10), at, done, doneBy, run); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// AsksOpen counts the pursuit's open ask items only: not an answered ask, not
+// an ask whose run ended, not another kind and not another pursuit's ask. The
+// needs still list every open kind of the pursuit, newest first.
+func TestProgressCountsOpenAsks(t *testing.T) {
+	e := newEnv(t)
+	e.pursuit("quiet", 0)
+	e.pursuit("loud", 0)
+	e.set("quiet", "", "flag", "docs")
+	e.set("loud", "", "flag")
+	live, ended, other := e.run("quiet", "flag", false), e.run("quiet", "docs", true), e.run("loud", "flag", false)
+	e.item("ask", live, "-")
+	e.item("ask", live, "ana") // answered
+	e.item("ask", ended, "")   // ended with its run
+	e.item("ask", other, "-")  // another pursuit's
+	e.item("stall", live, "-")
+	e.item("error", ended, "-")
+	e.item("abandoned", ended, "-")
+	f, err := Progress(bg, e.s, "quiet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.AsksOpen != 1 {
+		t.Errorf("asks open = %d, want 1", f.AsksOpen)
+	}
+	var kinds []string
+	for _, n := range f.Needs {
+		kinds = append(kinds, n.Kind)
+	}
+	if want := []string{"abandoned", "error", "stall", "ask"}; !slices.Equal(kinds, want) {
+		t.Errorf("needs = %v, want %v", kinds, want)
+	}
+	if f, err := Progress(bg, e.s, "loud"); err != nil || f.AsksOpen != 1 {
+		t.Errorf("loud's asks open = %d, %v; want 1", f.AsksOpen, err)
+	}
+}
+
+// A change landing, and a change leaving the plan, end its open error items
+// with nobody named, in the same command; another change's item stays open.
+func TestLandingAndReplanningEndErrorItems(t *testing.T) {
+	e := newEnv(t)
+	e.pursuit("quiet", 0)
+	e.set("quiet", "", "flag", "docs", "help")
+	flag, docs, help := e.run("quiet", "flag", true), e.run("quiet", "docs", true), e.run("quiet", "help", true)
+	for _, run := range []int64{flag, docs, help} {
+		e.item("error", run, "-")
+	}
+	e.item("ask", flag, "-") // not an error item: landing leaves it to its run's end
+	open := func(run int64, kind string) string {
+		return e.one(`SELECT count(*) FROM needs_you WHERE run_id = ? AND kind = ? AND done_at IS NULL`, run, kind)
+	}
+	e.events("change.landed", func() error {
+		return Land(bg, e.s, "quiet", map[string]progress.Landing{"flag": {Commit: "abc", At: e.c.Now()}})
+	})
+	now := e.c.Now().Format(time.RFC3339)
+	if got := e.one(`SELECT done_at || '|' || coalesce(done_by, '') FROM needs_you WHERE run_id = ? AND kind = 'error'`, flag); got != now+"|" {
+		t.Errorf("flag's error item after landing = %q, want ended now with nobody named", got)
+	}
+	if open(flag, "ask") != "1" || open(docs, "error") != "1" || open(help, "error") != "1" {
+		t.Error("landing flag ended an item that was not its error item")
+	}
+	e.set("quiet", "docs is not needed", "flag", "help")
+	now = e.c.Now().Format(time.RFC3339)
+	if got := e.one(`SELECT done_at || '|' || coalesce(done_by, '') FROM needs_you WHERE run_id = ? AND kind = 'error'`, docs); got != now+"|" {
+		t.Errorf("docs's error item after it left the plan = %q, want ended now with nobody named", got)
+	}
+	if open(help, "error") != "1" {
+		t.Error("the replan ended the error item of help, which stays planned")
+	}
+}

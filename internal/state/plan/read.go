@@ -178,7 +178,10 @@ func Current(db *sql.DB, session string) (slug, change string, err error) {
 }
 
 // Progress returns the pursuit's progress as facts. A pursuit with no plan has no
-// planned changes and no replans. There are no asks yet, so none are open.
+// planned changes and no replans. AsksOpen counts the pursuit's open asks: its
+// open Needs you items of kind ask. An ask's item ends when it is answered or
+// when its run ends, so an answered ask and an ask of an ended run are not
+// counted.
 func Progress(ctx context.Context, s work.Submitter, slug string) (Facts, error) {
 	var f Facts
 	err := s.Submit(ctx, func(tx *state.Tx) error {
@@ -217,6 +220,10 @@ func Progress(ctx context.Context, s work.Submitter, slug string) (Facts, error)
 			}
 		}
 		if err := rows.Err(); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(`SELECT count(*) FROM needs_you WHERE pursuit_id = ? AND kind = 'ask' AND done_at IS NULL`,
+			pu.id).Scan(&f.AsksOpen); err != nil {
 			return err
 		}
 		if f.PerChange, err = perChange(tx, pu.id); err != nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/dphaener/physa/internal/state"
 	"github.com/dphaener/physa/internal/state/drive/decide"
 	"github.com/dphaener/physa/internal/state/drive/look"
+	"github.com/dphaener/physa/internal/state/needsyou"
 	staterun "github.com/dphaener/physa/internal/state/run"
 	"github.com/dphaener/physa/internal/state/work"
 )
@@ -160,7 +161,7 @@ func TestClosedPRStartsNothingUntilAPersonAnswers(t *testing.T) {
 	if _, err := Again(bg, e.s, AgainIn{Pursuit: "quiet", Change: "a", By: "bo"}); err != nil {
 		t.Fatal(err)
 	}
-	if n := e.count(`SELECT count(*) FROM needs_you WHERE run_id = ? AND done_at = ? AND done_by = 'bo'`, first, e.c.Now().Format(time.RFC3339)); n != 1 {
+	if n := e.count(`SELECT count(*) FROM needs_you WHERE kind = 'abandoned' AND run_id = ? AND done_at = ? AND done_by = 'bo'`, first, e.c.Now().Format(time.RFC3339)); n != 1 {
 		t.Fatal("the answered item has no done_at now and done_by bo")
 	}
 	e.wantRuns("right after the answer", "quiet", "a ended closed")
@@ -299,10 +300,10 @@ func TestARunEndedWithoutAPRWaitsForAnAnswer(t *testing.T) {
 	e := newEnv(t, nil)
 	e.pursuit("quiet", change("a"), change("b"))
 	e.drive("quiet", "ana")
-	if _, err := staterun.SetState(bg, e.s, staterun.StateIn{Run: e.run("quiet", "a"), State: staterun.StateError, Reason: "it crashed"}); err != nil {
+	if _, err := needsyou.SetState(bg, e.s, staterun.StateIn{Run: e.run("quiet", "a"), State: staterun.StateError, Reason: "it crashed"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := staterun.Stop(bg, e.s, staterun.StopIn{Run: e.run("quiet", "b"), By: "ana"}); err != nil {
+	if _, err := needsyou.Stop(bg, e.s, staterun.StopIn{Run: e.run("quiet", "b"), By: "ana"}); err != nil {
 		t.Fatal(err)
 	}
 	for range 4 {
@@ -313,11 +314,19 @@ func TestARunEndedWithoutAPRWaitsForAnAnswer(t *testing.T) {
 	if got := e.text(`SELECT group_concat(state, ',') FROM (SELECT state FROM runs ORDER BY id)`); got != "error,stopped" {
 		t.Fatalf("the runs' states = %q, want error,stopped", got)
 	}
+	// The run that ended in error has its one error item; the stopped run has
+	// none. Each answer below ends what its change has open.
+	if got := e.text(`SELECT group_concat(c.name || ' ' || n.kind, ',') FROM needs_you n JOIN changes c ON c.id = n.change_id WHERE n.done_at IS NULL`); got != "a error" {
+		t.Fatalf("the open items = %q, want a's one error item", got)
+	}
 
 	for _, name := range []string{"a", "b"} {
 		if _, err := Again(bg, e.s, AgainIn{Pursuit: "quiet", Change: name, By: "ana"}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if n := e.count(`SELECT count(*) FROM needs_you WHERE done_at IS NULL OR done_by IS NOT 'ana'`); n != 0 {
+		t.Fatalf("%d items open or ended by another, want a's error item ended by ana", n)
 	}
 	for _, name := range []string{"a", "b"} {
 		_, err := Again(bg, e.s, AgainIn{Pursuit: "quiet", Change: name, By: "ana"})

@@ -61,13 +61,14 @@ type Seen struct {
 	State forge.PRState `json:"state"`
 }
 
-// Binding is the harness binding's level and command lines, as a run is
-// started with them.
+// Binding is the harness binding's level, command lines and stall time, as a
+// run is started with them; a stall time of 0 is the default.
 type Binding struct {
-	Level  int    `json:"level"`
-	Start  string `json:"start"`
-	Result string `json:"result"`
-	Stop   string `json:"stop"`
+	Level  int           `json:"level"`
+	Start  string        `json:"start"`
+	Result string        `json:"result"`
+	Stop   string        `json:"stop"`
+	Stall  time.Duration `json:"stall,omitempty"`
 }
 
 // Out is a look's result. Landed is what version control showed, and VCSError

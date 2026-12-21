@@ -57,7 +57,8 @@ func (r reports) askCommand() *cobra.Command {
 	var flag string
 	var asJSON bool
 	return leaf("ask", usageAsk,
-		"Record an ask: what the run needs from a person, an answer, a choice or a permission.",
+		"Record an ask: what the run needs from a person, an answer, a choice or a permission. It prints the ask's number. "+
+			"An ask on a run that has not ended blocks the run and waits in Needs you until a person answers with physa run answer.",
 		job(func(args []string, stdout, stderr io.Writer) int {
 			text, ok := one(args)
 			if !ok {
@@ -67,10 +68,22 @@ func (r reports) askCommand() *cobra.Command {
 			return r.report("ask", flag, "run.ask", func(repo string, id int64) any {
 				return run.AskIn{Repo: repo, Run: id, Question: text}
 			}, &out, asJSON, func(id int64) string {
-				return fmt.Sprintf("Recorded an ask on run %d.", id)
+				return asked(out, id)
 			}, stdout, stderr)
 		}),
 		func(fs *pflag.FlagSet) { runFlags(fs, &flag, &asJSON) })
+}
+
+// asked says which ask was recorded on the run and where its answer will
+// be: an ask that waits is in Needs you until a person answers, and an ask
+// of a run that has ended waits for nobody.
+func asked(out run.ReportOut, id int64) string {
+	s := fmt.Sprintf("Recorded ask %d on run %d.\n", out.ID, id)
+	if !out.Waits {
+		return s + "The run has ended, so nobody is asked."
+	}
+	return s + fmt.Sprintf("It waits in Needs you for a person's answer. For a run the engine started, the answer will be "+
+		"the file answer-%d.json in the directory of the run's spec file; physa run show %d shows the answer for any run.", out.ID, id)
 }
 
 func (r reports) callCommand() *cobra.Command {

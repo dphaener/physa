@@ -124,7 +124,8 @@ func checkShape(p plan.Plan) error {
 // Set stores in.Plan, already checked by internal/plan, as the pursuit's next
 // revision with event plan.revised. Only an active pursuit takes a plan; a
 // revision after the first needs a reason. The current plan's changes are
-// rows; one a revision drops stays, no longer planned, with its spend.
+// rows; one a revision drops stays, no longer planned, with its spend, and
+// its open error items end with nobody named.
 func Set(ctx context.Context, s work.Submitter, in SetIn) (Detail, error) {
 	who := strings.TrimSpace(in.Person)
 	if who == "" {
@@ -185,6 +186,12 @@ func Set(ctx context.Context, s work.Submitter, in SetIn) (Detail, error) {
 			args = append(args, name)
 		}
 		if _, err := tx.Exec(`UPDATE changes SET planned = 0, updated_at = ? WHERE pursuit_id = ? AND planned = 1 AND name NOT IN (`+marks+`)`, args...); err != nil {
+			return err
+		}
+		// A change that left the plan is run no more: its open error items
+		// end with nobody named.
+		if _, err := tx.Exec(`UPDATE needs_you SET done_at = ? WHERE pursuit_id = ? AND kind = 'error' AND done_at IS NULL
+			AND change_id IN (SELECT id FROM changes WHERE pursuit_id = ? AND planned = 0)`, at, pu.id, pu.id); err != nil {
 			return err
 		}
 		if err := tx.Event("plan.revised", "plan", planID, who, map[string]any{"pursuit": pu.slug, "n": n, "reason": reason, "changes": names}); err != nil {

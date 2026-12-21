@@ -47,11 +47,15 @@ type OutcomeRecord struct {
 	At                         time.Time
 }
 
-// AskRecord is a stored ask.
+// AskRecord is a stored ask, with a person's answer to it once one is given:
+// the answer, who gave it and when, empty and the zero time while it is
+// unanswered.
 type AskRecord struct {
-	ID       int64
-	Question string
-	At       time.Time
+	ID                 int64
+	Question           string
+	At                 time.Time
+	Answer, AnsweredBy string
+	AnsweredAt         time.Time
 }
 
 // CallRecord is a stored call.
@@ -94,12 +98,16 @@ func Show(ctx context.Context, s work.Submitter, id int64) (Detail, error) {
 			}); err != nil {
 			return err
 		}
-		if err := each(tx, `SELECT id, question, at FROM run_asks WHERE run_id = ? ORDER BY id`, id,
+		if err := each(tx, `SELECT id, question, at, coalesce(answer, ''), coalesce(answered_by, ''), coalesce(answered_at, '')
+			FROM run_asks WHERE run_id = ? ORDER BY id`, id,
 			func(rows *sql.Rows) (err error) {
 				var a AskRecord
-				var at string
-				if err = rows.Scan(&a.ID, &a.Question, &at); err == nil {
+				var at, answeredAt string
+				if err = rows.Scan(&a.ID, &a.Question, &at, &a.Answer, &a.AnsweredBy, &answeredAt); err == nil {
 					a.At, err = parse(at)
+				}
+				if err == nil {
+					a.AnsweredAt, err = parse(answeredAt)
 				}
 				d.Asks = append(d.Asks, a)
 				return err
@@ -180,33 +188,6 @@ func Recorded(tx *state.Tx, r Run) (plan.Change, error) {
 		}
 	}
 	return plan.Change{}, fmt.Errorf("run %d: the plan revision %d of the pursuit %q has no change %q", r.ID, r.PlanRevision, r.Pursuit, r.Change)
-}
-
-// SpecOf is a run and its change as the plan revision the run recorded has
-// it: what the run's spec file is written from.
-type SpecOf struct {
-	Run    Run
-	Change plan.Change
-}
-
-// Spec returns the run and its change from the plan revision the run
-// recorded, never the current one. An unknown run is refused; a revision or
-// change that can't be found is an error.
-func Spec(ctx context.Context, s work.Submitter, id int64) (SpecOf, error) {
-	var out SpecOf
-	err := s.Submit(ctx, func(tx *state.Tx) error {
-		r, err := Lookup(tx, id)
-		if err != nil {
-			return err
-		}
-		c, err := Recorded(tx, r)
-		out = SpecOf{Run: r, Change: c}
-		return err
-	})
-	if err != nil {
-		return SpecOf{}, err
-	}
-	return out, nil
 }
 
 // each runs query for the run and calls scan on every row.

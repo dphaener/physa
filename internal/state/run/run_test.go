@@ -928,3 +928,41 @@ func TestShowItemPastTheEndBelongsToNoItem(t *testing.T) {
 		t.Fatalf("items show %s, want three with none", got)
 	}
 }
+
+func TestShowReturnsAnAsksAnswer(t *testing.T) {
+	e := newEnv(t)
+	r := e.create("flag")
+	var asks []Report
+	for _, q := range []string{"Which flag name?", "Ship it behind a flag?"} {
+		e.c.tick()
+		rep, err := Ask(bg, e.s, AskIn{Run: r.ID, Question: q})
+		if err != nil {
+			t.Fatal(err)
+		}
+		asks = append(asks, rep)
+	}
+	e.c.tick()
+	at := e.c.Now()
+	// Answering is another package's command; the test writes the columns
+	// migration 0026 added, with an event in the same command.
+	if err := e.s.Submit(bg, func(tx *state.Tx) error {
+		if _, err := tx.Exec(`UPDATE run_asks SET answer = ?, answered_by = ?, answered_at = ? WHERE id = ?`,
+			"quiet-flag", "ana", tx.Now().UTC().Format(time.RFC3339), asks[0].ID); err != nil {
+			return err
+		}
+		return tx.Event("run.answered", "run", r.ID, "ana", map[string]any{"ask": asks[0].ID})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := e.show(r.ID)
+	if len(d.Asks) != 2 {
+		t.Fatalf("asks = %+v, want 2", d.Asks)
+	}
+	if a := d.Asks[0]; a.ID != asks[0].ID || a.Question != "Which flag name?" || a.Answer != "quiet-flag" || a.AnsweredBy != "ana" || !a.AnsweredAt.Equal(at) {
+		t.Fatalf("answered ask = %+v, want quiet-flag by ana at %s", a, at)
+	}
+	if a := d.Asks[1]; a.ID != asks[1].ID || a.Answer != "" || a.AnsweredBy != "" || !a.AnsweredAt.IsZero() {
+		t.Fatalf("unanswered ask = %+v, want no answer, nobody and the zero time", a)
+	}
+	t.Logf("asks: %+v", d.Asks)
+}

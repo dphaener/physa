@@ -46,13 +46,14 @@ func refuse(kind error, format string, args ...any) error {
 
 // Options configures the loop. Env is the environment git runs in. NewForge
 // gives the forge of a repo root; nil means no forge, so no PR's state is
-// ever seen. Bind returns the harness binding's level and command lines for a
-// repo root, with the pursuit and change left empty, or an error saying why
-// no run can start there; nil means nothing can be started, and each look's
-// result says so. Live counts the runs the engine holds for stores other
-// than the one named; nil counts 0. Slots is how many runs may be live at
-// once on this machine; nil means 1. Every is the tick's cadence and
-// ForgeEvery the forge's cadence and first backoff; 0 is 1 minute for each.
+// ever seen. Bind returns the harness binding's level, command lines and
+// stall time for a repo root, with the pursuit and change left empty, or an
+// error saying why no run can start there; nil means nothing can be started,
+// and each look's result says so. Live counts the runs the engine holds for
+// stores other than the one named; nil counts 0. Slots is how many runs may
+// be live at once on this machine; nil means 1. Every is the tick's cadence
+// and ForgeEvery the forge's cadence and first backoff; 0 is 1 minute for
+// each.
 type Options struct {
 	Env               []string
 	NewForge          func(root string) forge.Forge
@@ -70,7 +71,8 @@ func Kinds(o Options) ([]state.TimerKind, []state.IntentKind) {
 	if o.Bind != nil {
 		deps.Bind = func(root string) (look.Binding, error) {
 			b, err := o.Bind(root)
-			return look.Binding{Level: b.Level, Start: b.StartCmd, Result: b.ResultCmd, Stop: b.StopCmd}, err
+			return look.Binding{Level: b.Level, Start: b.StartCmd, Result: b.ResultCmd, Stop: b.StopCmd,
+				Stall: b.Stall}, err
 		}
 	}
 	timers := []state.TimerKind{{

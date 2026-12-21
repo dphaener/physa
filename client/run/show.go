@@ -40,9 +40,12 @@ type OutcomeOut struct {
 
 // AskOut is one ask reported on the run.
 type AskOut struct {
-	ID       int64  `json:"id" desc:"The report's id."`
-	Question string `json:"question" desc:"What the harness asked."`
-	At       string `json:"at" desc:"When it was reported, RFC 3339 in UTC."`
+	ID         int64  `json:"id" desc:"The report's id."`
+	Question   string `json:"question" desc:"What the harness asked."`
+	At         string `json:"at" desc:"When it was reported, RFC 3339 in UTC."`
+	Answer     string `json:"answer,omitempty" desc:"A person's answer; left out while unanswered."`
+	AnsweredBy string `json:"answered_by,omitempty" desc:"Who answered; left out while unanswered."`
+	AnsweredAt string `json:"answered_at,omitempty" desc:"When it was answered, RFC 3339 in UTC; left out while unanswered."`
 }
 
 // CallOut is one call reported on the run.

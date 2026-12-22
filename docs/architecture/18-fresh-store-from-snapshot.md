@@ -1,6 +1,6 @@
 # Architecture 18: a fresh store comes from a snapshot
 
-Draft 0.1, 2026-12-21, by Myxo; not settled (§7 has the questions for the owner). Uses `.physa/glossary.md` terms only and proposes none. Serves Myxo's idea `engine-tests-under-load`, which nobody has pursued. Amends architecture 03's migrations: a store that doesn't exist yet is made from one snapshot of the schema, and migrations go on applying to every store that does.
+Draft 0.2, 2026-12-22, by Myxo (0.1 was 2026-12-21; 0.2 adds the reproduction in §3); not settled (§7 has the questions for the owner). Uses `.physa/glossary.md` terms only and proposes none. Serves Myxo's idea `engine-tests-under-load`, which nobody has pursued. Amends architecture 03's migrations: a store that doesn't exist yet is made from one snapshot of the schema, and migrations go on applying to every store that does.
 
 ## 1. Why
 
@@ -31,7 +31,7 @@ The rule `migrations-numbered-once` stays as it is. One rule is added to the eng
 
 ## 3. What it buys
 
-Measured in scratch worktrees on physa, 2026-12-21 (12 cores, E-2278G); neither prototype is kept.
+Measured in scratch worktrees on physa, 2026-12-21 and 12-22 (12 cores, E-2278G); no prototype is kept.
 
 | Opening a store that doesn't exist yet | Normal build | Race build |
 |---|---|---|
@@ -45,7 +45,16 @@ And the five packages under race, with a cruder stand-in for the snapshot (copyi
 | Quiet | 74 s | 29 s |
 | 18 busy loops beside it | 191 s | 44 s |
 
-What these don't show: no test failed in either loaded run, so busy loops alone didn't reproduce the 22 timeouts. The load that did was other race suites, which also take memory. The numbers show an eleventh of the open time and a quarter of the wall time under load. They don't show the failures gone.
+Then the load that failed in #75's review, reproduced (2026-12-22, main at b781ca5): the whole race suite run in several copies at once, on main as it is and on a scratch copy of main with §2's branch in `Open` built in.
+
+| Copies at once | Load | As today | From the snapshot |
+|---|---|---|---|
+| 2 | about 33 | 205 s; 1 test failed in 1 package | 60 s; none failed |
+| 3 | about 57 | 306 s; 172 tests failed across the copies, in 6 or 7 packages each | 86 s; none failed |
+
+Every failure read "context deadline exceeded", and the packages were #75's five plus `internal/state` and `internal/workapi`. With the snapshot all 111 packages passed in all three copies.
+
+What these don't show: one round at each size, on one machine, with a prototype that had no equality test and no generator. And a heavy enough load will pass any deadline, so this moves the point where the suite fails a long way out; it doesn't remove it.
 
 People get a little of it too: the first `physa` command in a new clone opens its store about 39 ms sooner.
 
